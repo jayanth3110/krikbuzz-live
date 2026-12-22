@@ -1,0 +1,10 @@
+{
+  clients: 50,
+  first: 7,
+  last: 247,
+  deliveries: 240,
+  receipts: 12000,
+  p95: 8,
+  max: 17,
+  maxGap: 2507
+}
