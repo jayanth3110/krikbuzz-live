@@ -1,0 +1,825 @@
+import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Radio,
+  ClipboardList,
+  Trophy,
+  MessageCircle,
+  Clock3,
+  Sparkles,
+  ArrowRight,
+  Send,
+  X,
+  Check,
+  Mic,
+} from "lucide-react";
+import {
+  windowFor,
+  teams,
+  buckets,
+  type Ball,
+  type State,
+} from "../server/score.ts";
+import "@fontsource-variable/inter/index.css";
+import "@fontsource/anton/latin-400.css";
+import "./style.css";
+type Chat = { id: number; name: string; text: string; ts: number };
+type Rank = { id: number; name: string; points: number };
+type Snapshot = {
+  match: State;
+  balls: Ball[];
+  chat: Chat[];
+  ranks: Rank[];
+  saved: number;
+};
+type PickRow = {
+  innings: number;
+  over: number;
+  bucket: string;
+  points: number | null;
+  void: boolean;
+};
+type Account = { token: string; user: { id: number; name: string } };
+const base = "/api/matches/demo";
+async function api(path: string, body?: unknown, token?: string) {
+  const r = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      ...(body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error || "Please retry");
+  return data;
+}
+const overs = (n: number) => Math.floor(n / 6) + "." + (n % 6);
+const rate = (a: number, n: number) => (n ? (a / n).toFixed(2) : "—");
+function cached(): Snapshot | null {
+  try {
+    return JSON.parse(localStorage.getItem("score") || "null");
+  } catch {
+    return null;
+  }
+}
+function useLive() {
+  const [data, set] = useState<Snapshot | null>(cached),
+    [status, show] = useState("Connecting");
+  useEffect(() => {
+    let stop = false,
+      ws: WebSocket | undefined,
+      timer: number,
+      current = cached(),
+      delay = 500;
+    function save(d: Snapshot) {
+      current = d;
+      set(d);
+      try {
+        localStorage.setItem(
+          "score",
+          JSON.stringify({ ...d, chat: [], ranks: [] }),
+        );
+      } catch {}
+    }
+    function retry() {
+      if (stop) return;
+      show("Reconnecting");
+      timer = window.setTimeout(connect, delay + Math.random() * 300);
+      delay = Math.min(8000, delay * 2);
+    }
+    async function connect() {
+      try {
+        if (!current)
+          save({ ...(await api(base + "/snapshot")), saved: Date.now() });
+        if (stop) return;
+        ws = new WebSocket(
+          location.origin.replace("http", "ws") +
+            "/ws?matchId=demo&since=" +
+            current!.match.seq,
+        );
+        ws.onclose = (e) => {
+          if (e.code === 1008) current = null;
+          retry();
+        };
+        ws.onmessage = async (e) => {
+          if (stop) return;
+          const m = JSON.parse(e.data),
+            d = current!;
+          if (m.type === "ready") {
+            delay = 500;
+            show("Live");
+            try {
+              const snap = await api(base + "/snapshot");
+              if (snap.match.seq === current?.match.seq)
+                save({ ...snap, saved: Date.now() });
+            } catch {}
+          }
+          if (m.type === "ball" && m.seq > d.match.seq) {
+            if (m.seq !== d.match.seq + 1) {
+              ws?.close();
+              return;
+            }
+            save({
+              ...d,
+              match: m.score,
+              balls: [...(m.score.game === d.match.game ? d.balls : []), m],
+              saved: Date.now(),
+            });
+          }
+          if (m.type === "commentary")
+            save({
+              ...d,
+              balls: d.balls.map((b) =>
+                b.seq === m.seq ? { ...b, line: m.line } : b,
+              ),
+            });
+          if (m.type === "leaderboard") save({ ...d, ranks: m.ranks });
+          if (m.type === "chat")
+            save({
+              ...d,
+              chat: [
+                ...d.chat.filter((c) => c.id !== m.message.id),
+                m.message,
+              ].slice(-50),
+            });
+        };
+      } catch {
+        retry();
+      }
+    }
+    connect();
+    const offline = () => {
+      show("Offline");
+      ws?.close();
+    };
+    window.addEventListener("offline", offline);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+      ws?.close();
+      window.removeEventListener("offline", offline);
+    };
+  }, []);
+  return { data, status };
+}
+const tabs = ["Live", "Scorecard", "Ranks", "Chat"];
+const icons = [Radio, ClipboardList, Trophy, MessageCircle];
+function App() {
+  const { data, status } = useLive();
+  const [tab, go] = useState(0),
+    [account, login] = useState<Account>(),
+    [auth, open] = useState(false),
+    [signup, register] = useState(false);
+  const [frozen, freeze] = useState<Ball[] | null>(null);
+  const [prior, setPrior] = useState<Ball[] | null>(null);
+  const [message, setMessage] = useState(""),
+    [question, ask] = useState(""),
+    [reply, answer] = useState(""),
+    [busy, setBusy] = useState(""),
+    [error, alert] = useState("");
+  const [draft, draftPick] = useState<PickRow>();
+  const [picks, setPicks] = useState<PickRow[]>([]),
+    [compact, collapse] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const s = data?.match,
+    live = status === "Live";
+  useEffect(() => {
+    const scroll = () =>
+      collapse(
+        window.scrollY > (document.querySelector(".hero")?.clientHeight ?? 140),
+      );
+    window.addEventListener("scroll", scroll);
+    return () => window.removeEventListener("scroll", scroll);
+  }, []);
+  useEffect(() => {
+    if (auth) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [auth]);
+  useEffect(() => {
+    if (!compact || tab !== 0) freeze(null);
+    else if (!frozen && data) freeze(data.balls);
+  }, [compact, tab]);
+  const refresh = () =>
+    account &&
+    api(base + "/predictions", undefined, account.token)
+      .then(setPicks)
+      .catch(() => {
+        login(undefined);
+        setPicks([]);
+      });
+  useEffect(() => {
+    refresh();
+  }, [
+    account,
+    s?.innings,
+    s?.started,
+    s?.ended,
+    s?.legal && s.legal % 6 === 0,
+    live,
+  ]);
+  async function run(key: string, action: () => Promise<void>) {
+    if (busy) return;
+    alert("");
+    setBusy(key);
+    try {
+      await action();
+    } catch (e: any) {
+      alert(e.message);
+      if (e.message === "Sign in required") {
+        login(undefined);
+        open(true);
+      }
+    } finally {
+      setBusy("");
+    }
+  }
+  if (!data || !s)
+    return (
+      <main className="loading" role="status">
+        <h1>Krikbuzz</h1>
+        {status} to the match…{" "}
+        <button onClick={() => location.reload()}>Retry</button>
+      </main>
+    );
+  const { balls, chat, ranks } = data;
+  const innings = balls.filter((b) => b.innings === s.innings),
+    last = innings.at(-1);
+  const current = innings.filter((b) => b.over === s.started),
+    target = windowFor(s);
+  const pick = picks.find(
+    (p) => p.innings === target.innings && p.over === target.over,
+  );
+  const left = 30 - s.legal,
+    needed = s.target - s.runs,
+    side = (s.innings - 1) % 2;
+  const outcome =
+    needed <= 0 ? "India win" : needed === 1 ? "Match tied" : "Australia win";
+  const overEnd = s.ended || (last?.legal && s.legal % 6 === 0);
+  const chase = s.target
+    ? s.ended
+      ? outcome
+      : needed + " needed off " + left
+    : "First innings";
+  const askNow = (q: string) =>
+    run("ask", async () => {
+      answer((await api(base + "/ask", { question: q })).answer);
+      ask("");
+    });
+  const navigate = (i: number) => {
+    freeze(null);
+    setPrior(null);
+    go(i);
+    window.scrollTo(0, 0);
+  };
+  const Speech =
+    (window as any).SpeechRecognition ||
+    (window as any).webkitSpeechRecognition;
+  const nav = tabs.map((t, i) => {
+    const Icon = icons[i];
+    return (
+      <button
+        key={i}
+        onClick={() => navigate(i)}
+        aria-current={tab === i ? "page" : undefined}
+      >
+        <Icon />
+        {i === 2 ? (
+          <>
+            <span className="mobile">Ranks</span>
+            <span className="wide">Leaderboard</span>
+          </>
+        ) : (
+          t
+        )}
+      </button>
+    );
+  });
+  const prediction = (
+    <section className="predict">
+      <div className="sectionHead">
+        <h2>Predict over {target.over}</h2>
+        <small>
+          <Clock3 />
+          {overEnd || !last
+            ? "Closes on next delivery"
+            : "Locks in " + (6 - (s.legal % 6)) + " legal balls"}
+        </small>
+      </div>
+      <div className="choices">
+        {buckets.map((b, i) => (
+          <button
+            key={b}
+            aria-pressed={pick?.bucket === b}
+            disabled={!!pick || !!busy || !live}
+            onClick={() =>
+              account
+                ? run("pick", async () => {
+                    await api(
+                      base + "/predictions",
+                      { ...target, bucket: b },
+                      account.token,
+                    );
+                    await refresh();
+                    draftPick(undefined);
+                  })
+                : (draftPick({
+                    ...target,
+                    bucket: b,
+                    points: null,
+                    void: false,
+                  }),
+                  open(true))
+            }
+          >
+            {["0–5", "6–10", "11+"][i]}
+            {pick?.bucket === b && <Check />}
+          </button>
+        ))}
+      </div>
+      {draft && account && !pick && (
+        <small>
+          {draft.innings === target.innings && draft.over === target.over
+            ? "Tap " + draft.bucket + " to confirm your choice."
+            : "That prediction window closed."}
+        </small>
+      )}
+      {pick && <small>Prediction saved · {pick.bucket} runs</small>}
+      {target.innings !== s.innings && <small>Next innings</small>}
+    </section>
+  );
+  const leaderboard = (
+    <section>
+      <h2>Leaderboard</h2>
+      {account && ranks.some((r) => r.id === account.user.id) && (
+        <small>
+          Your rank · #{ranks.findIndex((r) => r.id === account.user.id) + 1}
+        </small>
+      )}
+      {!ranks.length ? (
+        <p>Predict an over to join the rankings.</p>
+      ) : (
+        ranks.slice(0, tab === 2 ? 100 : 3).map((r, i) => (
+          <div key={r.id} className="rank">
+            <span>{i + 1}</span>
+            <i>{r.name[0]}</i>
+            <strong>{r.name}</strong>
+            <b>{r.points} pts</b>
+          </div>
+        ))
+      )}
+      {tab === 2 && (
+        <>
+          <h2>My predictions</h2>
+          {!picks.length && <p>No predictions yet.</p>}
+          {picks.map((p) => (
+            <p key={p.innings + "-" + p.over}>
+              Innings {p.innings} · Over {p.over} · {p.bucket} runs ·{" "}
+              {p.void
+                ? "Void"
+                : p.points === null
+                  ? "Pending"
+                  : "+" + p.points + " pts"}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
+  );
+  const room = (
+    <section>
+      <h2>Fan chat</h2>
+      <div className="messages" role="log">
+        {!chat.length && <p>Start the conversation.</p>}
+        {[...chat].reverse().map((c) => (
+          <div key={c.id}>
+            <i>{c.name[0]}</i>
+            <div>
+              <time>
+                {new Date(c.ts).toLocaleTimeString([], {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}
+              </time>
+              <strong>{c.name}</strong>
+              <div>{c.text}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!account) return open(true);
+          run("chat", async () => {
+            await api(base + "/chat", { text: message }, account.token);
+            setMessage("");
+          });
+        }}
+      >
+        <input
+          aria-label="Chat message"
+          placeholder="Type a message…"
+          value={message}
+          maxLength={200}
+          required
+          onChange={(e) => setMessage(e.target.value)}
+        />
+        <button disabled={!live || !!busy} aria-label="Send message">
+          <Send />
+        </button>
+      </form>
+    </section>
+  );
+  const err = error && (
+    <button className="error" role="alert" onClick={() => alert("")}>
+      {error} ×
+    </button>
+  );
+  return (
+    <>
+      <header>
+        <div>
+          <button className="logo" onClick={() => navigate(0)}>
+            <em>K</em>Krikbuzz
+          </button>
+          <nav>{nav}</nav>
+          <button
+            className="account"
+            onClick={() =>
+              account ? (login(undefined), setPicks([])) : open(true)
+            }
+          >
+            {account ? "Sign out · " + account.user.name : "Sign in"}
+          </button>
+        </div>
+      </header>
+      {compact && (
+        <div className="strip">
+          <b>● {status}</b> {s.team} {s.runs}/{s.wickets} ({overs(s.legal)}){" "}
+          <b>{chase}</b>
+        </div>
+      )}
+      {!live && (
+        <div className="offline" role="status">
+          {status} · Last updated {new Date(data.saved).toLocaleTimeString()}
+        </div>
+      )}
+      {!auth && err}
+      <main className={tab ? "sub" : ""}>
+        <article>
+          {tab === 0 ? (
+            <>
+              <div className={s.target ? "hero" : "hero aus"}>
+                <small>
+                  <span>●</span> {status}　 /　 T5 Demo
+                </small>
+                <h3>
+                  {s.team === "IND" ? "🇮🇳" : "🇦🇺"} {s.team}
+                </h3>
+                <div className="score" aria-live="polite">
+                  {s.runs}/{s.wickets} <strong>({overs(s.legal)})</strong>
+                </div>
+                <h3>
+                  {s.target
+                    ? "🇦🇺 AUS " +
+                      (s.target - 1) +
+                      "/" +
+                      balls.filter((b) => b.innings < s.innings && b.wicket)
+                        .length +
+                      " (" +
+                      overs(
+                        balls.filter((b) => b.innings < s.innings && b.legal)
+                          .length,
+                      ) +
+                      ")"
+                    : "🇮🇳 IND · Yet to bat"}
+                </h3>
+                <h1>
+                  {s.target && !s.ended ? (
+                    <>
+                      <b>{needed}</b> runs needed off <b>{left}</b> balls
+                    </>
+                  ) : s.ended ? (
+                    s.target ? (
+                      outcome
+                    ) : (
+                      "India need " + (s.runs + 1) + " to win"
+                    )
+                  ) : (
+                    <>
+                      <b>{left}</b> balls remaining
+                    </>
+                  )}
+                </h1>
+                <div className="progress">
+                  <progress
+                    value={s.target ? Math.min(s.target, s.runs) : s.legal}
+                    max={s.target || 30}
+                    aria-label="Innings progress"
+                  />
+                  {s.target ? "Target " + s.target : "First innings"}
+                </div>
+              </div>
+              <div className="metrics">
+                <span>
+                  CRR <strong>{rate(s.runs * 6, s.legal)}</strong>
+                </span>
+                {!!s.target && (
+                  <span>
+                    RRR{" "}
+                    <strong>{s.ended ? "—" : rate(needed * 6, left)}</strong>
+                  </span>
+                )}
+                <div>
+                  This over{" "}
+                  {current.map((b) => (
+                    <i key={b.seq} data-r={b.result}>
+                      {b.result}
+                    </i>
+                  ))}
+                  {Array.from(
+                    { length: 6 - current.filter((b) => b.legal).length },
+                    (_, i) => (
+                      <i key={"e" + i} />
+                    ),
+                  )}
+                </div>
+              </div>
+              <div className="players wide">
+                {[s.a, s.b]
+                  .filter((i) => i < 11)
+                  .map((i) => {
+                    const n = teams[side][i],
+                      f = innings.filter((b) => b.batter === n);
+                    return (
+                      <span key={n}>
+                        {n}{" "}
+                        <b>
+                          {f.reduce((r, b) => r + b.batRuns, 0)}
+                          {s.a === i ? "*" : ""}
+                        </b>{" "}
+                        ({f.filter((b) => b.result !== "Wd").length})
+                      </span>
+                    );
+                  })}
+                <span>Bowler　{last?.bowler || "—"}</span>
+              </div>
+              <div className="mobile">{prediction}</div>
+              <section className="ask">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    askNow(question);
+                  }}
+                >
+                  <Sparkles />
+                  <input
+                    required
+                    maxLength={300}
+                    value={question}
+                    onChange={(e) => ask(e.target.value)}
+                    placeholder="Ask the match"
+                    aria-label="Ask the match"
+                  />
+                  {Speech && !question ? (
+                    <button
+                      type="button"
+                      aria-label="Dictate question"
+                      onClick={() => {
+                        const r = new Speech();
+                        r.lang = "en-IN";
+                        r.onresult = (e: any) =>
+                          ask(e.results[0][0].transcript);
+                        r.onerror = () =>
+                          alert("Voice unavailable. Type your question.");
+                        r.start();
+                      }}
+                    >
+                      <Mic />
+                    </button>
+                  ) : (
+                    <button aria-label="Ask" disabled={!live || !!busy}>
+                      <ArrowRight />
+                    </button>
+                  )}
+                </form>
+                <div className="chips">
+                  {["Top scorer?", "Last over?"].map((q) => (
+                    <button
+                      key={q}
+                      disabled={!live || !!busy}
+                      onClick={() => askNow(q)}
+                    >
+                      {q}
+                      <ArrowRight />
+                    </button>
+                  ))}
+                </div>
+                <div role="status">
+                  {busy === "ask" ? "Checking the scorecard…" : reply}
+                </div>
+              </section>
+              <h2>Commentary</h2>
+              {!balls.length && <p>Waiting for the first delivery…</p>}
+              {[...(frozen || balls)].reverse().map((b) => (
+                <div className="delivery" key={b.seq}>
+                  <strong>
+                    {b.over - 1}.{b.number}
+                  </strong>
+                  <i data-r={b.result}>{b.result}</i>
+                  {b.line}
+                </div>
+              ))}
+            </>
+          ) : tab === 1 ? (
+            <>
+              <div className="history">
+                <button aria-pressed={!prior} onClick={() => setPrior(null)}>
+                  Current game
+                </button>
+                {s.game > 1 && (
+                  <button
+                    aria-pressed={!!prior}
+                    onClick={() =>
+                      run("previous", async () =>
+                        setPrior((await api(base + "/previous")).balls),
+                      )
+                    }
+                  >
+                    Previous game
+                  </button>
+                )}
+              </div>
+              <Scorecard balls={prior || balls} />
+            </>
+          ) : tab === 2 ? (
+            <>
+              {prediction}
+              {leaderboard}
+            </>
+          ) : (
+            room
+          )}
+        </article>
+        {tab === 0 && (
+          <aside className="wide">
+            {prediction}
+            {leaderboard}
+            {room}
+          </aside>
+        )}
+      </main>
+      {compact && (
+        <button className="jump" onClick={() => navigate(0)}>
+          ↑ Jump to live
+        </button>
+      )}
+      <footer>{nav}</footer>
+      <dialog ref={dialog} onClose={() => open(false)}>
+        <button
+          className="close"
+          aria-label="Close"
+          onClick={() => open(false)}
+        >
+          <X />
+        </button>
+        <h2>{signup ? "Create account" : "Sign in"}</h2>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const body = Object.fromEntries(new FormData(e.currentTarget));
+            run("login", async () => {
+              login(
+                await api("/api/auth/" + (signup ? "signup" : "login"), body),
+              );
+              open(false);
+            });
+          }}
+        >
+          {signup && (
+            <input
+              name="name"
+              aria-label="Display name"
+              placeholder="Display name"
+              maxLength={40}
+              required
+            />
+          )}
+          <input
+            name="email"
+            type="email"
+            aria-label="Email"
+            placeholder="Email"
+            required
+          />
+          <input
+            name="password"
+            aria-label="Password"
+            type="password"
+            placeholder="Password · 8+ characters"
+            minLength={8}
+            required
+          />
+          <button disabled={!!busy}>
+            {signup ? "Create account" : "Sign in"}
+          </button>
+        </form>
+        <button
+          onClick={() => {
+            alert("");
+            register(!signup);
+          }}
+        >
+          {signup ? "Already registered? Sign in" : "New fan? Create account"}
+        </button>
+        {auth && err}
+      </dialog>
+    </>
+  );
+}
+function Scorecard({ balls }: { balls: Ball[] }) {
+  return (
+    <>
+      <h2>Scorecard</h2>
+      {!balls.length && <p>Waiting for play.</p>}
+      {[...new Set(balls.map((b) => b.innings))].reverse().map((n) => {
+        const f = balls.filter((b) => b.innings === n),
+          s = f.at(-1)!.score;
+        return (
+          <section key={n}>
+            <h2>
+              {s.team}　{s.runs}/{s.wickets} ({overs(s.legal)})
+            </h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Batter</th>
+                  <th>R</th>
+                  <th>B</th>
+                  <th>SR</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...new Set(f.flatMap((b) => [b.batter, b.nonStriker]))].map(
+                  (name) => {
+                    const a = f.filter((b) => b.batter === name),
+                      r = a.reduce((r, b) => r + b.batRuns, 0),
+                      count = a.filter((b) => b.result !== "Wd").length;
+                    return (
+                      <tr key={name}>
+                        <td>
+                          {name}
+                          {a.some((b) => b.wicket) ? "" : " *"}
+                        </td>
+                        <td>{r}</td>
+                        <td>{count}</td>
+                        <td>{rate(100 * r, count)}</td>
+                      </tr>
+                    );
+                  },
+                )}
+              </tbody>
+            </table>
+            <p>
+              Extras {f.reduce((r, b) => r + b.extras, 0)} · Fall of wickets{" "}
+              {f
+                .filter((b) => b.wicket)
+                .map((b) => b.score.runs + "-" + b.score.wickets)
+                .join(", ") || "—"}
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Bowler</th>
+                  <th>O</th>
+                  <th>R</th>
+                  <th>W</th>
+                  <th>Econ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...new Set(f.map((b) => b.bowler))].map((name) => {
+                  const a = f.filter((b) => b.bowler === name),
+                    r = a.reduce((r, b) => r + b.runs, 0),
+                    l = a.filter((b) => b.legal).length;
+                  return (
+                    <tr key={name}>
+                      <td>{name}</td>
+                      <td>{overs(l)}</td>
+                      <td>{r}</td>
+                      <td>{a.filter((b) => b.wicket).length}</td>
+                      <td>{rate(6 * r, l)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
