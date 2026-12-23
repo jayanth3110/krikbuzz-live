@@ -1,0 +1,18 @@
+{
+  "name": "krikbuzz-live",
+  "main": "index.ts",
+  "compatibility_date": "2026-04-01",
+  "assets": { "directory": "../../dist" },
+  "durable_objects": {
+    "bindings": [{ "name": "MATCH", "class_name": "MatchRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRoom"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "krikbuzz-live",
+      "database_id": "local-only"
+    }
+  ],
+  "preview_urls": false
+}

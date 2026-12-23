@@ -6,5 +6,12 @@
     "@cloudflare/workers-types": "^5.20261217.1",
     "hono": "^5.0.5",
     "wrangler": "^4.177.0"
+  },
+  "scripts": {
+    "app:build": "npm --prefix .. run build && ../node_modules/.bin/tsc --noEmit",
+    "app:seed": "sh app/seed.sh",
+    "app:dev": "cd app && wrangler dev --config wrangler.json --local --port 8897",
+    "app:test": "npm run app:build && sh app/test.sh",
+    "probe:check": "node app/public-check.mjs"
   }
 }

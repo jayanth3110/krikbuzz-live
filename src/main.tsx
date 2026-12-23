@@ -108,7 +108,7 @@ function useLive() {
             d = current!;
           if (m.type === "ready") {
             delay = 500;
-            show("Live");
+            show(m.fixture ? "Preview" : "Live");
             try {
               const snap = await api(base + "/snapshot");
               if (snap.match.seq === current?.match.seq)
