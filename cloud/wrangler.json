@@ -3,14 +3,29 @@
   "main": "worker.ts",
   "compatibility_date": "2026-04-01",
   "durable_objects": {
-    "bindings": [{ "name": "MATCH", "class_name": "Match" }]
+    "bindings": [
+      {
+        "name": "MATCH",
+        "class_name": "Match"
+      }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Match"] }],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Match"]
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "krikbuzz-probe",
-      "database_id": "00000000-0000-0000-0000-000000000000"
+      "database_id": "c42d0c9c-0f1b-4360-b65c-ad37c1ba54b0"
     }
-  ]
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "workers_dev": true,
+  "preview_urls": false
 }

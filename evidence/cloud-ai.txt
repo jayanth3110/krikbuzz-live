@@ -1,0 +1,11 @@
+ai-results commentary 100 items 7.271 neurons p95 2062 ms 2513 neurons/day manual review
+ai-results chat 50 items 6.701 neurons p95 1776 ms  0 accepted
+ai-results ask 30 items 3.270 neurons p95 1928 ms  10 accepted
+ai-results summary 5 items 4.527 neurons p95 3523 ms  4 truncated
+classified chat 50 items 6.481 neurons p95 2607 ms  50 accepted
+classified ask 30 items 4.565 neurons p95 956 ms  8 accepted
+intent ask 30 items 4.704 neurons p95 3165 ms  30 accepted
+brief summary 5 items 1.690 neurons p95 2082 ms  0 truncated
+individual commentary 100 items 16.981 neurons p95 2168 ms 5869 neurons/day manual review
+constrained commentary 100 items 15.876 neurons p95 1618 ms 5487 neurons/day 100 accepted
+Total reported neurons 72.067

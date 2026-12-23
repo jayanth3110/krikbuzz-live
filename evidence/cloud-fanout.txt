@@ -1,0 +1,14 @@
+clock { rtt: 65, offset: 26.5, seq: 1 }
+clock { rtt: 61, offset: 12.5, seq: 2 }
+all open 2
+clock { rtt: 62, offset: 29, seq: 242 }
+{
+  balls: 240,
+  receipts: 12000,
+  p95: 210.5,
+  max: 827.5,
+  uncertainty: 35,
+  pass: true
+}
+clock { rtt: 71, offset: 24.5, seq: 255 }
+10 replayed and continued 242 255 257

@@ -1,0 +1,1 @@
+{"mode":"timer-with-recovery","firstSeq":269,"recovered":1,"restarts":0,"start":1798019164368,"last":1798019839397,"maxGap":2523,"late":0,"firstHourLate":0,"firstHourMax":2523,"firstHourCount":271,"firstHourLast":1798019839397,"finished":false,"audit":null,"firstHour":"running","cadence":"running","seq":539,"due":1798019841897,"now":1798019841669,"connected":0}
