@@ -2,11 +2,35 @@
   "name": "krikbuzz-live",
   "main": "index.ts",
   "compatibility_date": "2026-04-01",
-  "assets": { "directory": "../../dist" },
-  "durable_objects": {
-    "bindings": [{ "name": "MATCH", "class_name": "MatchRoom" }]
+  "assets": {
+    "directory": "../../dist"
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRoom"] }],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MATCH",
+        "class_name": "MatchRoom"
+      },
+      {
+        "name": "AUTH",
+        "class_name": "Identity"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MatchRoom"
+      ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "Identity"
+      ]
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

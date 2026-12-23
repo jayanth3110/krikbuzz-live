@@ -1,8 +1,28 @@
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
-import { fresh, windowFor, type Ball } from "../../server/score.ts";
-type Env = { DB: D1Database; MATCH: DurableObjectNamespace<MatchRoom> };
+import { identity, currentUser, Identity } from "./auth.ts";
+export { Identity };
+import {
+  deliver,
+  teams,
+  fresh,
+  windowFor,
+  type Ball,
+} from "../../server/score.ts";
+type Env = {
+  SESSION_KEY: string;
+  AUTH: DurableObjectNamespace<Identity>;
+  DB: D1Database;
+  MATCH: DurableObjectNamespace<MatchRoom>;
+};
 const app = new Hono<{ Bindings: Env }>();
+app.route("/api/auth", identity);
+app.post("/api/matches/demo/simulate", async (c) => {
+  const user = await currentUser(c.env, c.req.header("Authorization"));
+  if (!user) return c.json({ error: "Sign in required" }, 401);
+  if (user.role !== "admin") return c.json({ error: "Admin required" }, 403);
+  return c.json(await c.env.MATCH.getByName("demo").advance());
+});
 app.get("/api/health", (c) => c.json({ status: "ok" }));
 for (const path of [
   "/api/matches",
@@ -24,6 +44,44 @@ export class MatchRoom extends DurableObject<Env> {
         "SELECT body FROM balls WHERE match_id='demo' ORDER BY seq DESC LIMIT 1",
       ).first<string>("body");
       if (row) this.score = (JSON.parse(row) as Ball).score;
+    });
+  }
+  async advance() {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const b = deliver(this.score);
+      const db = this.env.DB;
+      const writes = [];
+      if (this.score.seq === 0 || this.score.ended) {
+        if (!b.score.target)
+          writes.push(
+            db
+              .prepare("INSERT INTO games VALUES ('demo',?,?)")
+              .bind(b.score.game, JSON.stringify(teams)),
+          );
+        writes.push(
+          db
+            .prepare("INSERT INTO innings VALUES ('demo',?,?,?,?)")
+            .bind(b.innings, b.score.game, b.score.team, b.score.target),
+        );
+      }
+      const body = JSON.stringify(b);
+      writes.push(
+        db
+          .prepare(
+            "INSERT INTO balls(match_id,seq,innings,over_no,body,due_ms) VALUES ('demo',?,?,?,?,?)",
+          )
+          .bind(b.seq, b.innings, b.over, body, b.ts + 2500),
+      );
+      await db.batch(writes);
+      this.score = b.score;
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.send(body);
+        } catch {
+          ws.close(1011);
+        }
+      }
+      return b;
     });
   }
   private async history(since: number, currentGame = false) {

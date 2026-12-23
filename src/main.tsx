@@ -51,7 +51,12 @@ async function api(path: string, body?: unknown, token?: string) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json();
-  if (!r.ok) throw Error(data.error || "Please retry");
+  if (!r.ok)
+    throw Error(
+      r.status === 401 && token
+        ? "Sign in required"
+        : data.error || "Please retry",
+    );
   return data;
 }
 const overs = (n: number) => Math.floor(n / 6) + "." + (n % 6);
@@ -200,8 +205,24 @@ function App() {
     if (!compact || tab !== 0) freeze(null);
     else if (!frozen && data) freeze(data.balls);
   }, [compact, tab]);
+  useEffect(() => {
+    if (!account) return;
+    const payload = account.token.split(".")[1];
+    const { exp } = JSON.parse(
+      atob(payload.replaceAll("-", "+").replaceAll("_", "/")),
+    );
+    const timer = window.setTimeout(
+      () => {
+        login(undefined);
+        setPicks([]);
+      },
+      Math.max(0, exp * 1000 - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [account]);
   const refresh = () =>
     account &&
+    live &&
     api(base + "/predictions", undefined, account.token)
       .then(setPicks)
       .catch(() => {
@@ -676,7 +697,14 @@ function App() {
         </button>
       )}
       <footer>{nav}</footer>
-      <dialog ref={dialog} onClose={() => open(false)}>
+      <dialog
+        ref={dialog}
+        aria-labelledby="account-title"
+        onClose={(e) => {
+          e.currentTarget.querySelector("form")?.reset();
+          open(false);
+        }}
+      >
         <button
           className="close"
           aria-label="Close"
@@ -684,15 +712,18 @@ function App() {
         >
           <X />
         </button>
-        <h2>{signup ? "Create account" : "Sign in"}</h2>
+        <h2 id="account-title">{signup ? "Create account" : "Sign in"}</h2>
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            const body = Object.fromEntries(new FormData(e.currentTarget));
+            const form = e.currentTarget;
+            const body = Object.fromEntries(new FormData(form));
             run("login", async () => {
               login(
                 await api("/api/auth/" + (signup ? "signup" : "login"), body),
               );
+              form.reset();
+              register(false);
               open(false);
             });
           }}
@@ -708,6 +739,7 @@ function App() {
           )}
           <input
             name="email"
+            autoComplete="username"
             type="email"
             aria-label="Email"
             placeholder="Email"
@@ -715,6 +747,8 @@ function App() {
           />
           <input
             name="password"
+            maxLength={256}
+            autoComplete={signup ? "new-password" : "current-password"}
             aria-label="Password"
             type="password"
             placeholder="Password · 8+ characters"

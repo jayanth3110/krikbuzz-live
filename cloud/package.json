@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@cloudflare/workers-types": "^5.20261217.1",
+    "@noble/hashes": "2.5.1",
     "hono": "^5.0.5",
     "wrangler": "^4.177.0"
   },

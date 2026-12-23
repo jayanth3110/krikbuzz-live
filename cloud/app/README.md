@@ -1,8 +1,18 @@
 # Step 02 • local foundation
 
-Use Node 24, npm, a POSIX shell, curl and Chrome. From the repository root install the locked dependencies with `npm ci` and `npm --prefix cloud ci`. No Cloudflare credentials, secrets or AI bindings are needed.
+Use Node 24, npm, a POSIX shell, curl and Chrome. From the repository root install the locked dependencies with `npm ci` and `npm --prefix cloud ci`. Automated tests generate a temporary signing key. No Cloudflare login or AI binding is needed.
 
 - Run `npm --prefix cloud run app:test` with port 8897 free. It builds the React client, checks Worker types, migrates a fresh local D1 database, seeds 50 synthetic balls, checks the browser and restarts Wrangler against that same database. Test state and logs stay under the ignored cloud/app/.wrangler directory.
 - For a persistent preview run `npm --prefix cloud run app:build`, then `npm --prefix cloud run app:seed` once on an empty local database. Start `npm --prefix cloud run app:dev` and open [localhost](http://127.0.0.1:8897). Stop with Ctrl+C. For later schema changes run `../node_modules/.bin/wrangler d1 migrations apply krikbuzz-live --local` from cloud/app without reseeding.
-- The Worker serves dist, the health route, match list, snapshot, history and socket on one origin. MATCH identifies one MatchRoom per demo. DB holds D1 records. Rebuilding from the final ball restores the cursor and score. The test fixture has no running clock. Preview mode disables live actions. Identity, writes, the production simulator, full replay and AI belong to later steps.
+- The Worker serves dist, the health route, match list, snapshot, history and socket on one origin. MATCH identifies one MatchRoom per demo. DB holds D1 records. Rebuilding from the final ball restores the cursor and score. The test fixture has no running clock. Preview mode disables live actions. The automatic simulator, full replay and AI belong to later steps.
 - The database ID is a local placeholder. Keep this configuration separate from cloud/wrangler.json and its running feasibility probe. No remote migration or app deployment is part of this local test. Run `npm --prefix cloud run probe:check` only to read the public probe and replay one ball.
+
+## Step 03 • identity
+
+For local sign-in create cloud/app/.dev.vars with SESSION_KEY set to 32 random bytes encoded as hex. This file is ignored. The existing workspace already has one. For deployment use a separate Worker secret. Missing configuration disables signup and login. Never use a VITE_ variable for this key.
+
+The AUTH Durable Object handles Argon2id. D1 stores the salt and digest in PHC format. The client keeps the signed one-hour bearer token in memory and clears it on logout or expiry. Logout clears this browser session. A token remains valid until expiry, and the server rechecks the current role on every protected request.
+
+Before public launch register the owner privately, confirm the numeric ID and email directly in D1, and verify that no admin exists. From a restricted database session update only that ID and email to admin. Verify one affected row and exactly one admin. The unique index prevents a second admin. To revoke privileges set that same account back to fan. There is no public role assignment endpoint.
+
+Run `npm --prefix cloud run app:test` for the isolated browser and API suite. Only synthetic users are promoted in tests. The simulator endpoint accepts a signed admin request and commits one delivery through MatchRoom.advance. The scheduled writer will share that method in Step 04.

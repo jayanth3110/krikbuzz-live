@@ -60,6 +60,41 @@ if (process.argv.includes("--browser")) {
         await page.evaluate(() => document.body.scrollWidth <= innerWidth),
       );
     }
+    const password = crypto.randomUUID();
+    const email = "browser@example.invalid";
+    const account = page.locator(".account");
+    const signedIn = account.filter({ hasText: "Sign out · Browser" });
+    const guest = account.filter({ hasText: "Sign in" });
+    const form = page.locator("dialog form");
+    const submit = async () => {
+      await form.locator("[name=email]").fill(email);
+      await form.locator("[name=password]").fill(password);
+      await form.locator("button").click();
+      await signedIn.waitFor();
+      assert(
+        await page.evaluate(
+          () =>
+            ![localStorage, sessionStorage].some((s) =>
+              JSON.stringify(s).includes("eyJ"),
+            ),
+        ),
+      );
+    };
+    await page.setViewportSize({ width: 390, height: 850 });
+    await guest.click();
+    await page.getByText("New fan? Create account").click();
+    await form.locator("[name=name]").fill("Browser");
+    await submit();
+    await signedIn.click();
+    await guest.waitFor();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await guest.click();
+    await submit();
+    await page.reload();
+    await guest.waitFor();
+    console.log(
+      "Mobile signup, logout, desktop login and memory-only session passed",
+    );
     assert.deepEqual(errors, []);
     console.log("Chrome preview passed at 360, 390, 768 and 1440px");
   } finally {
