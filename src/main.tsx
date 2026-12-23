@@ -59,6 +59,26 @@ async function api(path: string, body?: unknown, token?: string) {
     );
   return data;
 }
+function describe(b: Ball) {
+  if (b.line) return b.line;
+  if (b.wicket) return b.batter + " is out. Wicket for " + b.bowler + ".";
+  if (!b.legal)
+    return (
+      b.bowler +
+      " · " +
+      (b.result === "Wd" ? "Wide" : "No-ball") +
+      ". One extra."
+    );
+  return (
+    b.batter +
+    ({
+      0: " plays a dot ball.",
+      1: " takes a single.",
+      4: " scores four.",
+      6: " hits a six.",
+    }[b.batRuns] ?? " adds " + b.batRuns + " runs.")
+  );
+}
 const overs = (n: number) => Math.floor(n / 6) + "." + (n % 6);
 const rate = (a: number, n: number) => (n ? (a / n).toFixed(2) : "—");
 function cached(): Snapshot | null {
@@ -252,8 +272,10 @@ function App() {
   useEffect(() => {
     const scroll = () =>
       collapse(
-        window.scrollY > (document.querySelector(".hero")?.clientHeight ?? 140),
+        (document.querySelector(".hero")?.getBoundingClientRect().bottom ??
+          1) <= 0,
       );
+    scroll();
     window.addEventListener("scroll", scroll);
     return () => window.removeEventListener("scroll", scroll);
   }, []);
@@ -319,7 +341,10 @@ function App() {
     return (
       <main className="loading" role="status">
         <h1>Krikbuzz</h1>
-        {status} to the match…{" "}
+        <div className="skeleton" aria-hidden="true" />
+        {status === "Offline"
+          ? "Offline · No saved score"
+          : status + " to the match…"}{" "}
         <button onClick={() => location.reload()}>Retry</button>
       </main>
     );
@@ -348,6 +373,7 @@ function App() {
       ask("");
     });
   const navigate = (i: number) => {
+    collapse(false);
     freeze(null);
     setPrior(null);
     go(i);
@@ -371,7 +397,12 @@ function App() {
             <span className="wide">Leaderboard</span>
           </>
         ) : (
-          t
+          <>
+            <span className="mobile">{t}</span>
+            <span className="wide">
+              {i === 0 ? "Live match" : i === 3 ? "Fan chat" : t}
+            </span>
+          </>
         )}
       </button>
     );
@@ -524,7 +555,21 @@ function App() {
           <button className="logo" onClick={() => navigate(0)}>
             <em>K</em>Krikbuzz
           </button>
-          <nav>{nav}</nav>
+          <nav aria-label="Match">
+            {nav}
+            <button
+              onClick={() => {
+                navigate(0);
+                requestAnimationFrame(() =>
+                  document
+                    .querySelector<HTMLInputElement>(".ask input")
+                    ?.focus(),
+                );
+              }}
+            >
+              Krik AI
+            </button>
+          </nav>
           <button
             className="account"
             onClick={() =>
@@ -536,14 +581,19 @@ function App() {
         </div>
       </header>
       {compact && (
-        <div className="strip">
+        <div className="strip" role="status">
           <b>● {status}</b> {s.team} {s.runs}/{s.wickets} ({overs(s.legal)}){" "}
           <b>{chase}</b>
         </div>
       )}
-      {!live && (
+      {!live && status !== "Preview" && (
         <div className="offline" role="status">
-          {status} · Last updated {new Date(data.saved).toLocaleTimeString()}
+          {status} · Last updated{" "}
+          {new Date(data.saved).toLocaleTimeString("en-IN", {
+            timeZone: "Asia/Kolkata",
+          })}{" "}
+          IST
+          <button onClick={() => location.reload()}>Retry</button>
         </div>
       )}
       {!auth && err}
@@ -627,7 +677,7 @@ function App() {
                   )}
                 </div>
               </div>
-              <div className="players wide">
+              <div className="players">
                 {[s.a, s.b]
                   .filter((i) => i < 11)
                   .map((i) => {
@@ -644,7 +694,22 @@ function App() {
                       </span>
                     );
                   })}
-                <span>Bowler　{last?.bowler || "—"}</span>
+                {last && (
+                  <span>
+                    {last.bowler}{" "}
+                    <b>
+                      {
+                        innings.filter(
+                          (b) => b.bowler === last.bowler && b.wicket,
+                        ).length
+                      }
+                      /
+                      {innings
+                        .filter((b) => b.bowler === last.bowler)
+                        .reduce((r, b) => r + b.runs, 0)}
+                    </b>
+                  </span>
+                )}
               </div>
               <div className="mobile">{prediction}</div>
               <section className="ask">
@@ -701,7 +766,7 @@ function App() {
                   {busy === "ask" ? "Checking the scorecard…" : reply}
                 </div>
               </section>
-              <h2>Commentary</h2>
+              <h2 className="feedTitle">Commentary</h2>
               {!balls.length && <p>Waiting for the first delivery…</p>}
               {[...(frozen || balls)].reverse().map((b) => (
                 <div className="delivery" key={b.seq}>
@@ -709,7 +774,7 @@ function App() {
                     {b.over - 1}.{b.number}
                   </strong>
                   <i data-r={b.result}>{b.result}</i>
-                  {b.line}
+                  <span>{describe(b)}</span>
                 </div>
               ))}
             </>
@@ -753,7 +818,10 @@ function App() {
       </main>
       {compact && (
         <button className="jump" onClick={() => navigate(0)}>
-          ↑ Jump to live
+          ↑ Jump to live{" "}
+          {frozen?.length && frozen.at(-1)!.seq < s.seq
+            ? " · " + (s.seq - frozen.at(-1)!.seq) + " new"
+            : ""}
         </button>
       )}
       <footer>{nav}</footer>
@@ -832,83 +900,130 @@ function App() {
     </>
   );
 }
+function summary(s: State) {
+  if (s.outcome)
+    return s.outcome === "tie"
+      ? "Match tied"
+      : s.outcome === "IND"
+        ? "India win"
+        : "Australia win";
+  if (!s.target)
+    return s.ended
+      ? "India need " + (s.runs + 1) + " to win"
+      : "Australia batting · " + (30 - s.legal) + " balls remaining";
+  return (
+    "India need " + (s.target - s.runs) + " from " + (30 - s.legal) + " balls"
+  );
+}
 function Scorecard({ balls }: { balls: Ball[] }) {
   return (
     <>
       <h2>Scorecard</h2>
+      {balls.length > 0 && (
+        <p className="summary">{summary(balls.at(-1)!.score)}</p>
+      )}
       {!balls.length && <p>Waiting for play.</p>}
       {[...new Set(balls.map((b) => b.innings))].reverse().map((n) => {
         const f = balls.filter((b) => b.innings === n),
           s = f.at(-1)!.score;
         return (
-          <section key={n}>
+          <section className="card" key={n}>
             <h2>
               {s.team}　{s.runs}/{s.wickets} ({overs(s.legal)})
             </h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Batter</th>
-                  <th>R</th>
-                  <th>B</th>
-                  <th>SR</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...new Set(f.flatMap((b) => [b.batter, b.nonStriker]))].map(
-                  (name) => {
-                    const a = f.filter((b) => b.batter === name),
-                      r = a.reduce((r, b) => r + b.batRuns, 0),
-                      count = a.filter((b) => b.result !== "Wd").length;
-                    return (
-                      <tr key={name}>
-                        <td>
-                          {name}
-                          {a.some((b) => b.wicket) ? "" : " *"}
-                        </td>
-                        <td>{r}</td>
-                        <td>{count}</td>
-                        <td>{rate(100 * r, count)}</td>
-                      </tr>
-                    );
-                  },
-                )}
-              </tbody>
-            </table>
+            <div className="tableWrap">
+              <table aria-label={s.team + " batting"}>
+                <thead>
+                  <tr>
+                    <th>Batter</th>
+                    <th>R</th>
+                    <th>B</th>
+                    <th>4s</th>
+                    <th>6s</th>
+                    <th>SR</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...new Set(f.flatMap((b) => [b.batter, b.nonStriker]))].map(
+                    (name) => {
+                      const a = f.filter((b) => b.batter === name),
+                        r = a.reduce((r, b) => r + b.batRuns, 0),
+                        count = a.filter((b) => b.result !== "Wd").length;
+                      return (
+                        <tr key={name}>
+                          <td>
+                            {name}
+                            {a.some((b) => b.wicket) ? (
+                              <small>
+                                out · {a.find((b) => b.wicket)?.bowler}
+                              </small>
+                            ) : (
+                              " *"
+                            )}
+                          </td>
+                          <td>{r}</td>
+                          <td>{count}</td>
+                          <td>{a.filter((b) => b.batRuns === 4).length}</td>
+                          <td>{a.filter((b) => b.batRuns === 6).length}</td>
+                          <td>{rate(100 * r, count)}</td>
+                        </tr>
+                      );
+                    },
+                  )}
+                </tbody>
+              </table>
+            </div>
             <p>
-              Extras {f.reduce((r, b) => r + b.extras, 0)} · Fall of wickets{" "}
+              Extras {f.reduce((r, b) => r + b.extras, 0)} ·{" "}
+              {f.filter((b) => b.result === "Wd").length} Wd ·{" "}
+              {f.filter((b) => b.result === "Nb").length} Nb
+            </p>
+            <p>
+              Fall of wickets{" "}
               {f
                 .filter((b) => b.wicket)
-                .map((b) => b.score.runs + "-" + b.score.wickets)
+                .map(
+                  (b) =>
+                    b.score.runs +
+                    "-" +
+                    b.score.wickets +
+                    " " +
+                    b.batter +
+                    " (" +
+                    overs(b.score.legal) +
+                    ")",
+                )
                 .join(", ") || "—"}
             </p>
-            <table>
-              <thead>
-                <tr>
-                  <th>Bowler</th>
-                  <th>O</th>
-                  <th>R</th>
-                  <th>W</th>
-                  <th>Econ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...new Set(f.map((b) => b.bowler))].map((name) => {
-                  const a = f.filter((b) => b.bowler === name),
-                    r = a.reduce((r, b) => r + b.runs, 0),
-                    l = a.filter((b) => b.legal).length;
-                  return (
-                    <tr key={name}>
-                      <td>{name}</td>
-                      <td>{overs(l)}</td>
-                      <td>{r}</td>
-                      <td>{a.filter((b) => b.wicket).length}</td>
-                      <td>{rate(6 * r, l)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="tableWrap">
+              <table aria-label={s.team + " innings bowling"}>
+                <thead>
+                  <tr>
+                    <th>Bowler</th>
+                    <th>O</th>
+                    <th>R</th>
+                    <th>W</th>
+                    <th>Econ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...new Set(f.map((b) => b.bowler))].map((name) => {
+                    const a = f.filter((b) => b.bowler === name),
+                      r = a.reduce((r, b) => r + b.runs, 0),
+                      l = a.filter((b) => b.legal).length;
+                    return (
+                      <tr key={name}>
+                        <td>{name}</td>
+                        <td>{overs(l)}</td>
+                        <td>{r}</td>
+                        <td>{a.filter((b) => b.wicket).length}</td>
+                        <td>{rate(6 * r, l)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         );
       })}

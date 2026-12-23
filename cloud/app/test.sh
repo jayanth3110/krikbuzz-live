@@ -23,6 +23,7 @@ run() (
        exit 0
      fi
      node check.mjs "$@"
+     if [ "$#" != 0 ]; then node ui-check.mjs; fi
      if [ "$#" = 0 ]; then node auth-check.mjs; fi
      exit 0
    fi

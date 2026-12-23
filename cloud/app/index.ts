@@ -60,6 +60,7 @@ app.get("/api/health", (c) => c.json({ status: "ok" }));
 for (const path of [
   "/api/matches",
   "/api/matches/demo/snapshot",
+  "/api/matches/demo/previous",
   "/api/matches/demo/balls",
   "/api/matches/demo/updates",
   "/ws",
@@ -174,11 +175,7 @@ export class MatchRoom extends DurableObject<Env> {
   }
   private async *frames(since: number, through: number) {
     while (since < through) {
-      const page = await this.history(
-        since,
-        false,
-        Math.min(through, since + 128),
-      );
+      const page = await this.history(since, 0, Math.min(through, since + 128));
       if (!page.length) throw Error("Missing committed history");
       for (const b of page) {
         if (b.seq !== since + 1) throw Error("Noncontiguous history");
@@ -220,15 +217,16 @@ export class MatchRoom extends DurableObject<Env> {
       },
     );
   }
-  private async history(
-    since: number,
-    currentGame = false,
-    through = this.score.seq,
-  ) {
+  private async history(since: number, game = 0, through = this.score.seq) {
     const { results } = await this.env.DB.prepare(
-      "SELECT body,commentary FROM balls WHERE match_id='demo' AND seq>? AND seq<=? AND innings>=? ORDER BY seq",
+      "SELECT body,commentary FROM balls WHERE match_id='demo' AND seq>? AND seq<=? AND innings BETWEEN ? AND ? ORDER BY seq",
     )
-      .bind(since, through, currentGame ? this.score.game * 2 - 1 : 1)
+      .bind(
+        since,
+        through,
+        game ? game * 2 - 1 : 1,
+        game ? game * 2 : this.score.innings,
+      )
       .all<{ body: string; commentary: string | null }>();
     return results.map((row) => {
       const ball = JSON.parse(row.body) as Ball;
@@ -250,10 +248,14 @@ export class MatchRoom extends DurableObject<Env> {
           prediction: windowFor(s),
         },
       ]);
+    if (pathname.endsWith("/previous"))
+      return Response.json({
+        balls: s.game > 1 ? await this.history(0, s.game - 1) : [],
+      });
     if (pathname.endsWith("/snapshot"))
       return Response.json({
         match: s,
-        balls: await this.history(0, true),
+        balls: await this.history(0, s.game),
         ranks: [],
         chat: [],
       });

@@ -52,7 +52,7 @@ if (process.argv.includes("--browser")) {
     const errors = [];
     page.on("pageerror", (err) => errors.push(err.message));
     await page.goto(origin);
-    await page.locator(".offline").filter({ hasText: "Preview" }).waitFor();
+    await page.locator(".hero small").filter({ hasText: "Preview" }).waitFor();
     assert.match(await page.locator(".score").innerText(), /48\/2\s*\(3\.2\)/);
     for (const width of [360, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 850 });
