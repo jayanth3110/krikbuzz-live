@@ -1,0 +1,3 @@
+CREATE TABLE balls(seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'fan' CHECK(role IN ('admin','fan')));
+CREATE UNIQUE INDEX one_owner ON users(role) WHERE role='admin';
