@@ -40,6 +40,9 @@ export function fresh(innings = 1, seq = 0, target = 0) {
     b: 1,
     started: 0,
     ended: false,
+    outcome: null as "IND" | "AUS" | "tie" | null,
+    delivery: 0,
+    overRuns: 0,
   };
 }
 export type State = ReturnType<typeof fresh>;
@@ -95,6 +98,8 @@ export function deliver(
     batRuns = Number(result) || 0,
     runs = batRuns + Number(extra);
   const number = (s.legal % 6) + 1;
+  s.delivery = (s.delivery ?? 0) + 1;
+  s.overRuns = (s.started === over ? (s.overRuns ?? 0) : 0) + runs;
   s.started = over;
   s.seq++;
   s.runs += runs;
@@ -109,8 +114,15 @@ export function deliver(
     s.legal === 30 ||
     s.wickets === 10 ||
     Boolean(s.target && s.runs >= s.target);
+  if (s.ended && s.target) {
+    s.outcome =
+      s.runs >= s.target ? "IND" : s.runs === s.target - 1 ? "tie" : "AUS";
+  }
   return {
     type: "ball",
+    game: s.game,
+    delivery: s.delivery,
+    extraType: extra ? result : null,
     matchId: "demo",
     seq: s.seq,
     innings: s.innings,
@@ -131,3 +143,14 @@ export function deliver(
   };
 }
 export type Ball = ReturnType<typeof deliver>;
+
+export function metrics(s: State) {
+  const remaining = 30 - s.legal;
+  const needed = Math.max(0, s.target - s.runs);
+  return {
+    overs: Math.floor(s.legal / 6) + "." + (s.legal % 6),
+    runRate: s.legal ? (6 * s.runs) / s.legal : null,
+    requiredRate:
+      s.target && !s.ended && remaining ? (6 * needed) / remaining : null,
+  };
+}

@@ -4,7 +4,7 @@ Use Node 24, npm, a POSIX shell, curl and Chrome. From the repository root insta
 
 - Run `npm --prefix cloud run app:test` with port 8897 free. It builds the React client, checks Worker types, migrates a fresh local D1 database, seeds 50 synthetic balls, checks the browser and restarts Wrangler against that same database. Test state and logs stay under the ignored cloud/app/.wrangler directory.
 - For a persistent preview run `npm --prefix cloud run app:build`, then `npm --prefix cloud run app:seed` once on an empty local database. Start `npm --prefix cloud run app:dev` and open [localhost](http://127.0.0.1:8897). Stop with Ctrl+C. For later schema changes run `../node_modules/.bin/wrangler d1 migrations apply krikbuzz-live --local` from cloud/app without reseeding.
-- The Worker serves dist, the health route, match list, snapshot, history and socket on one origin. MATCH identifies one MatchRoom per demo. DB holds D1 records. Rebuilding from the final ball restores the cursor and score. The test fixture has no running clock. Preview mode disables live actions. The automatic simulator, full replay and AI belong to later steps.
+- The Worker serves dist, the health route, match list, snapshot, history and socket on one origin. MATCH identifies one MatchRoom per demo. DB holds D1 records. Rebuilding from the final ball restores the cursor and score. Tests set FIXTURE=true to freeze the score during authentication and browser checks. The default app clock runs after the first match request.
 - The database ID is a local placeholder. Keep this configuration separate from cloud/wrangler.json and its running feasibility probe. No remote migration or app deployment is part of this local test. Run `npm --prefix cloud run probe:check` only to read the public probe and replay one ball.
 
 ## Step 03 • identity
@@ -15,4 +15,12 @@ The AUTH Durable Object handles Argon2id. D1 stores the salt and digest in PHC f
 
 Before public launch register the owner privately, confirm the numeric ID and email directly in D1, and verify that no admin exists. From a restricted database session update only that ID and email to admin. Verify one affected row and exactly one admin. The unique index prevents a second admin. To revoke privileges set that same account back to fan. There is no public role assignment endpoint.
 
-Run `npm --prefix cloud run app:test` for the isolated browser and API suite. Only synthetic users are promoted in tests. The simulator endpoint accepts a signed admin request and commits one delivery through MatchRoom.advance. The scheduled writer will share that method in Step 04.
+Run `npm --prefix cloud run app:test` for the isolated browser and API suite. Only synthetic users are promoted in tests. The simulator endpoint accepts a signed admin request and commits one delivery through MatchRoom.advance. Scheduled and manual deliveries share the same commit path.
+
+## Step 04 • automatic scoring
+
+Apply pending local migrations before starting an existing database. For a fresh match omit the fixture seed and run the migration command above. Opening the match wakes its Durable Object. The normal timer targets 2,500 ms after the previous ball. A storage alarm is scheduled 200 ms later for recovery. If a process restarts late, one delivery is due immediately. The writer never backdates events.
+
+The latest D1 row stores the score, current over total and next deadline. A pending commentary row has null commentary and a retry timestamp. No model calls run in the scoring path. The same D1 batch settles completed overs and voids incomplete predictions. The target innings may start in the future so predictions reference the match and the coordinator validates the innings and over.
+
+From the root run `npm test` for scoring invariants and `npm --prefix cloud run app:test` for the browser, API, D1 and clock checks. Allow about two minutes. The clock check runs without connected viewers and includes a game change. The 24-hour public feasibility probe is separate.

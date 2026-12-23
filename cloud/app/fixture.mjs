@@ -1,7 +1,7 @@
 import { deliver, fresh, teams } from "../../server/score.ts";
 import assert from "node:assert/strict";
 const sql = (v) => "'" + JSON.stringify(v).replaceAll("'", "''") + "'";
-console.log("INSERT INTO games VALUES ('demo',1," + sql(teams) + ");");
+console.log("INSERT INTO games(match_id,game,roster) VALUES ('demo',1," + sql(teams) + ");");
 console.log(
   "INSERT INTO innings VALUES ('demo',1,1,'AUS',0),('demo',2,1,'IND',63);",
 );
