@@ -74,8 +74,10 @@ function useLive() {
   useEffect(() => {
     let stop = false,
       ws: WebSocket | undefined,
-      timer: number,
-      current = cached(),
+      retryTimer = 0,
+      heartbeat = 0,
+      generation = 0;
+    let current = cached(),
       delay = 500;
     function save(d: Snapshot) {
       current = d;
@@ -87,60 +89,117 @@ function useLive() {
         );
       } catch {}
     }
+    function disconnect() {
+      generation++;
+      clearTimeout(retryTimer);
+      clearInterval(heartbeat);
+      ws?.close();
+      ws = undefined;
+    }
     function retry() {
+      disconnect();
       if (stop) return;
+      if (!navigator.onLine) {
+        show("Offline");
+        return;
+      }
       show("Reconnecting");
-      timer = window.setTimeout(connect, delay + Math.random() * 300);
+      retryTimer = window.setTimeout(connect, delay + Math.random() * 300);
       delay = Math.min(8000, delay * 2);
     }
+    async function refreshExtras(id: number) {
+      const extras: {
+        chat: Chat[];
+        ranks: Rank[];
+        commentary: { seq: number; line: string }[];
+      } = await api(base + "/updates");
+      if (id !== generation || !current) return;
+      const lines = new Map(extras.commentary.map((b) => [b.seq, b.line]));
+      const chat = new Map(
+        [...extras.chat, ...current.chat].map((m) => [m.id, m]),
+      );
+      save({
+        ...current,
+        chat: [...chat.values()].sort((a, b) => a.id - b.id).slice(-50),
+        ranks: extras.ranks,
+        balls: current.balls.map((b) =>
+          !b.line && lines.has(b.seq) ? { ...b, line: lines.get(b.seq)! } : b,
+        ),
+      });
+    }
     async function connect() {
+      disconnect();
+      const id = generation;
+      if (stop || !navigator.onLine) {
+        if (!stop) show("Offline");
+        return;
+      }
+      show(current ? "Reconnecting" : "Connecting");
       try {
-        if (!current)
-          save({ ...(await api(base + "/snapshot")), saved: Date.now() });
-        if (stop) return;
-        ws = new WebSocket(
-          location.origin.replace("http", "ws") +
+        if (!current) {
+          const snap = await api(base + "/snapshot");
+          if (id !== generation) return;
+          save({ ...snap, saved: Date.now() });
+        }
+        const socket = new WebSocket(
+          location.origin.replace(/^http/, "ws") +
             "/ws?matchId=demo&since=" +
             current!.match.seq,
         );
-        ws.onclose = (e) => {
+        ws = socket;
+        let lastSeen = Date.now(),
+          lastPing = lastSeen;
+        heartbeat = window.setInterval(() => {
+          if (Date.now() - lastSeen > 30000) return retry();
+          if (
+            socket.readyState === WebSocket.OPEN &&
+            Date.now() - lastPing >= 15000
+          ) {
+            lastPing = Date.now();
+            socket.send("ping");
+          }
+        }, 5000);
+        socket.onclose = (e) => {
+          if (id !== generation) return;
           if (e.code === 1008) current = null;
           retry();
         };
-        ws.onmessage = async (e) => {
-          if (stop) return;
-          const m = JSON.parse(e.data),
-            d = current!;
-          if (m.type === "ready") {
-            delay = 500;
-            show(m.fixture ? "Preview" : "Live");
-            try {
-              const snap = await api(base + "/snapshot");
-              if (snap.match.seq === current?.match.seq)
-                save({ ...snap, saved: Date.now() });
-            } catch {}
+        socket.onmessage = (e) => {
+          if (id !== generation || !current) return;
+          lastSeen = Date.now();
+          const d = current;
+          let m;
+          try {
+            m = JSON.parse(e.data);
+          } catch {
+            return retry();
           }
-          if (m.type === "ball" && m.seq > d.match.seq) {
-            if (m.seq !== d.match.seq + 1) {
-              ws?.close();
-              return;
+          if (m.type === "ready" || m.type === "pong") {
+            if (m.through !== d.match.seq) return retry();
+            if (m.type === "ready") {
+              delay = 500;
+              show(m.fixture ? "Preview" : "Live");
+              void refreshExtras(id).catch(() => {});
             }
+          } else if (m.type === "ball") {
+            if (m.seq <= d.match.seq) return;
+            if (m.seq !== d.match.seq + 1 || m.score?.seq !== m.seq)
+              return retry();
             save({
               ...d,
               match: m.score,
               balls: [...(m.score.game === d.match.game ? d.balls : []), m],
               saved: Date.now(),
             });
-          }
-          if (m.type === "commentary")
+          } else if (m.type === "commentary") {
             save({
               ...d,
               balls: d.balls.map((b) =>
                 b.seq === m.seq ? { ...b, line: m.line } : b,
               ),
             });
-          if (m.type === "leaderboard") save({ ...d, ranks: m.ranks });
-          if (m.type === "chat")
+          } else if (m.type === "leaderboard") save({ ...d, ranks: m.ranks });
+          else if (m.type === "chat")
             save({
               ...d,
               chat: [
@@ -150,20 +209,21 @@ function useLive() {
             });
         };
       } catch {
-        retry();
+        if (id === generation) retry();
       }
     }
-    connect();
+    void connect();
     const offline = () => {
+      disconnect();
       show("Offline");
-      ws?.close();
     };
     window.addEventListener("offline", offline);
+    window.addEventListener("online", connect);
     return () => {
       stop = true;
-      clearTimeout(timer);
-      ws?.close();
+      disconnect();
       window.removeEventListener("offline", offline);
+      window.removeEventListener("online", connect);
     };
   }, []);
   return { data, status };

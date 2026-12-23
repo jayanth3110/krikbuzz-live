@@ -10,6 +10,7 @@ import {
   windowFor,
   type Ball,
 } from "../../server/score.ts";
+import { Hub } from "./hub.ts";
 import { deliveryWrites } from "./scoring.ts";
 import { eligible, interval } from "./clock.ts";
 type Env = {
@@ -60,6 +61,7 @@ for (const path of [
   "/api/matches",
   "/api/matches/demo/snapshot",
   "/api/matches/demo/balls",
+  "/api/matches/demo/updates",
   "/ws",
 ]) {
   app.get(path, (c) => c.env.MATCH.getByName("demo").fetch(c.req.raw));
@@ -69,6 +71,11 @@ export default app;
 
 export class MatchRoom extends DurableObject<Env> {
   private score = fresh();
+  private hub = new Hub(
+    () => this.score.seq,
+    (after, through) => this.frames(after, through),
+    this.env.FIXTURE === "true",
+  );
   private due = 0;
   private timer: number | null = null;
   constructor(ctx: DurableObjectState, env: Env) {
@@ -89,6 +96,13 @@ export class MatchRoom extends DurableObject<Env> {
             .first<{ delivery: number; overRuns: number }>();
           Object.assign(this.score, totals);
         }
+      }
+      // Recover commits that preceded a reset but never reached individual sockets.
+      for (const ws of ctx.getWebSockets()) {
+        const cursor = ws.deserializeAttachment();
+        if (Number.isSafeInteger(cursor))
+          ctx.waitUntil(this.hub.join(ws, cursor));
+        else ws.close(1012, "Reconnect");
       }
       if (env.FIXTURE !== "true") await this.schedule();
     });
@@ -121,14 +135,7 @@ export class MatchRoom extends DurableObject<Env> {
     await this.env.DB.batch(deliveryWrites(this.env.DB, this.score, b));
     this.score = b.score;
     this.due = b.ts + interval;
-    const body = JSON.stringify(b);
-    for (const ws of this.ctx.getWebSockets()) {
-      try {
-        ws.send(body);
-      } catch {
-        ws.close(1011);
-      }
-    }
+    this.hub.publish({ seq: b.seq, body: JSON.stringify(b) });
     if (this.env.FIXTURE !== "true") await this.schedule();
     return b;
   }
@@ -165,11 +172,63 @@ export class MatchRoom extends DurableObject<Env> {
       return result.meta.changes ? { innings, over, bucket } : null;
     });
   }
-  private async history(since: number, currentGame = false) {
+  private async *frames(since: number, through: number) {
+    while (since < through) {
+      const page = await this.history(
+        since,
+        false,
+        Math.min(through, since + 128),
+      );
+      if (!page.length) throw Error("Missing committed history");
+      for (const b of page) {
+        if (b.seq !== since + 1) throw Error("Noncontiguous history");
+        since = b.seq;
+        yield { seq: b.seq, body: JSON.stringify(b) };
+      }
+    }
+  }
+  private streamHistory(since: number, through: number) {
+    const frames = this.frames(since, through);
+    const encode = new TextEncoder();
+    let first = true;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encode.encode('{"balls":['));
+        },
+        async pull(controller) {
+          const item = await frames.next();
+          if (item.done) {
+            controller.enqueue(encode.encode("]}"));
+            controller.close();
+            return;
+          }
+          controller.enqueue(
+            encode.encode((first ? "" : ",") + item.value.body),
+          );
+          first = false;
+        },
+        async cancel() {
+          await frames.return(undefined);
+        },
+      }),
+      {
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  }
+  private async history(
+    since: number,
+    currentGame = false,
+    through = this.score.seq,
+  ) {
     const { results } = await this.env.DB.prepare(
       "SELECT body,commentary FROM balls WHERE match_id='demo' AND seq>? AND seq<=? AND innings>=? ORDER BY seq",
     )
-      .bind(since, this.score.seq, currentGame ? this.score.game * 2 - 1 : 1)
+      .bind(since, through, currentGame ? this.score.game * 2 - 1 : 1)
       .all<{ body: string; commentary: string | null }>();
     return results.map((row) => {
       const ball = JSON.parse(row.body) as Ball;
@@ -198,34 +257,54 @@ export class MatchRoom extends DurableObject<Env> {
         ranks: [],
         chat: [],
       });
+    if (pathname.endsWith("/updates")) {
+      const db = this.env.DB;
+      const [chat, ranks, commentary] = await db.batch([
+        db.prepare(
+          "SELECT c.id,u.name,c.body AS text,c.created_ms AS ts FROM chat c JOIN users u ON u.id=c.user_id WHERE match_id='demo' ORDER BY c.id DESC LIMIT 50",
+        ),
+        db.prepare(
+          "SELECT u.id,u.name,sum(p.points) AS points FROM predictions p JOIN users u ON p.user_id=u.id WHERE match_id='demo' AND p.points IS NOT NULL GROUP BY u.id ORDER BY points DESC,max(p.settled_seq),u.id LIMIT 100",
+        ),
+        db
+          .prepare(
+            "SELECT seq,commentary AS line FROM balls WHERE match_id='demo' AND innings>=? AND commentary IS NOT NULL AND seq<=? ORDER BY seq",
+          )
+          .bind(s.game * 2 - 1, s.seq),
+      ]);
+      return Response.json(
+        {
+          chat: chat.results.reverse(),
+          ranks: ranks.results,
+          commentary: commentary.results,
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     const value = q.get("since") ?? "0";
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(+value))
       return Response.json({ error: "Invalid cursor" }, { status: 400 });
-    if (pathname.endsWith("/balls"))
-      return Response.json({ balls: await this.history(+value) });
+    if (pathname.endsWith("/balls")) return this.streamHistory(+value, s.seq);
     if (q.get("matchId") !== "demo") return new Response(null, { status: 404 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response(null, { status: 426 });
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    if (+value > s.seq) server.close(1008, "Refresh snapshot");
-    else {
-      for (const ball of await this.history(+value))
-        server.send(JSON.stringify(ball));
-      server.send(
-        JSON.stringify({
-          type: "ready",
-          through: s.seq,
-          fixture: this.env.FIXTURE === "true",
-        }),
-      );
-    }
+    this.ctx.waitUntil(this.hub.join(server, +value));
     return new Response(null, { status: 101, webSocket: client });
   }
-  webSocketMessage(ws: WebSocket) {
-    ws.close(1008, "Read only");
+  webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+    if (message === "ping") this.hub.ping(ws);
+    else {
+      this.hub.remove(ws);
+      ws.close(1008, "Read only");
+    }
+  }
+  webSocketError(ws: WebSocket) {
+    this.hub.remove(ws);
   }
   webSocketClose(ws: WebSocket) {
+    this.hub.remove(ws);
     ws.close(1000);
   }
 }

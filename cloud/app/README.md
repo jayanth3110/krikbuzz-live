@@ -24,3 +24,13 @@ Apply pending local migrations before starting an existing database. For a fresh
 The latest D1 row stores the score, current over total and next deadline. A pending commentary row has null commentary and a retry timestamp. No model calls run in the scoring path. The same D1 batch settles completed overs and voids incomplete predictions. The target innings may start in the future so predictions reference the match and the coordinator validates the innings and over.
 
 From the root run `npm test` for scoring invariants and `npm --prefix cloud run app:test` for the browser, API, D1 and clock checks. Allow about two minutes. The clock check runs without connected viewers and includes a game change. The 24-hour public feasibility probe is separate.
+
+## Step 05 • ordered replay
+
+The browser caches the score and sequence together. It reconnects with the last applied sequence, ignores duplicates and stops at a gap. A 15-second ping checks the socket. After 30 seconds of silence the client retries with jitter and exponential backoff from 0.5 to 8 seconds.
+
+Each socket joins the hub before its replay ceiling is captured. History is read in pages of 128. During replay, up to 64 overlapping broadcasts are buffered. The hub drains them and marks the socket live in one synchronous operation. A send queue above 256 KiB or a gap triggers reconnect. A surviving socket carries its last sent sequence in a Durable Object attachment. On restoration, the hub uses that cursor to replay committed rows. A fresh connection always uses the client's own cursor.
+
+After ready, the client reads /api/matches/demo/updates separately for stored messages, rankings and commentary. Those features still need their live producers in later steps.
+
+Run `npm test` and `npm --prefix cloud run app:test` from the root. Then run `REALTIME=true sh cloud/app/test.sh` with port 8897 free. The isolated local run checks 50 viewers, a 30-second outage for ten, a game boundary, an empty backlog, HTTP parity and restart. Latencies use the ball timestamp and the same host clock. Public acceptance is a separate Step 12 run.

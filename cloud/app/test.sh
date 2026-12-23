@@ -13,8 +13,13 @@ run() (
  for i in $(seq 1 40); do
    kill -0 "$pid" || break
    if curl -fsS http://127.0.0.1:8897/api/health >/dev/null 2>&1; then
+     if [ "${REALTIME:-false}" = true ]; then
+       node realtime-check.mjs "$@"
+       exit 0
+     fi
      if [ "${FIXTURE:-true}" = false ]; then
        node live-check.mjs "$@"
+       if [ "$#" != 0 ]; then node browser-replay.mjs; fi
        exit 0
      fi
      node check.mjs "$@"
@@ -26,6 +31,12 @@ run() (
  cat .wrangler/check.log
  exit 1
 )
+if [ "${REALTIME:-false}" = true ]; then
+  FIXTURE=false
+  run
+  run --restart
+  exit 0
+fi
 run --browser
 echo 'Restarting local Worker'
 run
