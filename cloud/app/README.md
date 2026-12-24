@@ -40,3 +40,9 @@ Run `npm test` and `npm --prefix cloud run app:test` from the root. Then run `RE
 Run `npm --prefix cloud run app:dev` after building and applying migrations. With the workspace GGUF model present the local moderator listens only on 127.0.0.1:8898. The default app configuration makes no remote AI calls. For the later public deployment bind Workers AI as AI, omit LOCAL_MODERATOR and validate the free quota before enabling chat. No moderator, an invalid reply or a five-second timeout produces HTTP 503 and withholds the message.
 
 Run `CHAT=true sh cloud/app/test.sh` after building. It uses the existing local model, temporary D1 data, synthetic accounts and headless Chrome. The rolling limit counts valid submissions before moderation. Rejected text never enters the chat table. Only approved, committed messages reach sockets.
+
+## Step 09 • commentary
+
+The local model service also handles commentary. After the ball commits and broadcasts, an independent task reads up to two pending rows. The model selects wording from alternatives built only from each delivery. Only exact ID and text matches are stored. The feed shows Ball data until the AI line arrives. Three failed attempts leave the factual fallback visible. These are gaps in AI coverage.
+
+With the local GGUF model and a completed build, run `COMMENTARY=true sh cloud/app/test.sh`, then `FAULTS=true COMMENTARY=true sh cloud/app/test.sh`. Avoid rebuilding during either run. The fault test substitutes a local server. The cloud adapter needs its own quota measurements before activation.

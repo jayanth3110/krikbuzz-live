@@ -10,6 +10,7 @@ import {
   windowFor,
   type Ball,
 } from "../../server/score.ts";
+import { Commentary } from "./commentary.ts";
 import { Hub } from "./hub.ts";
 import { deliveryWrites, rankingSQL } from "./scoring.ts";
 import { eligible, interval } from "./clock.ts";
@@ -115,6 +116,9 @@ export class MatchRoom extends DurableObject<Env> {
     (after, through) => this.frames(after, through),
     this.env.FIXTURE === "true",
   );
+  private commentary = new Commentary(this.env, this.ctx, (event) =>
+    this.hub.broadcast(event),
+  );
   private due = 0;
   private timer: number | null = null;
   constructor(ctx: DurableObjectState, env: Env) {
@@ -180,6 +184,8 @@ export class MatchRoom extends DurableObject<Env> {
     this.score = b.score;
     this.due = b.ts + interval;
     this.hub.publish({ seq: b.seq, body: JSON.stringify(b) });
+    if (this.env.AI || this.env.LOCAL_MODERATOR === "true")
+      this.commentary.enqueue();
     if (this.env.FIXTURE !== "true") await this.schedule();
     if (settlementIndex >= 0 && results[settlementIndex].meta.changes) {
       const { results: ranks } = await this.env.DB.prepare(rankingSQL).all();

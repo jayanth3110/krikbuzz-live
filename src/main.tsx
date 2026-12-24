@@ -936,7 +936,12 @@ function App() {
                     {b.over - 1}.{b.number}
                   </strong>
                   <i data-r={b.result}>{b.result}</i>
-                  <span>{describe(b)}</span>
+                  <span>
+                    {describe(b)}{" "}
+                    <small className="lineSource">
+                      {b.line ? "AI" : "Ball data"}
+                    </small>
+                  </span>
                 </div>
               ))}
             </>
