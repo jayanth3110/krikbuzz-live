@@ -11,7 +11,7 @@ import {
   type Ball,
 } from "../../server/score.ts";
 import { Hub } from "./hub.ts";
-import { deliveryWrites } from "./scoring.ts";
+import { deliveryWrites, rankingSQL } from "./scoring.ts";
 import { eligible, interval } from "./clock.ts";
 type Env = {
   FIXTURE?: string;
@@ -63,6 +63,7 @@ for (const path of [
   "/api/matches/demo/previous",
   "/api/matches/demo/balls",
   "/api/matches/demo/updates",
+  "/api/matches/demo/leaderboard",
   "/ws",
 ]) {
   app.get(path, (c) => c.env.MATCH.getByName("demo").fetch(c.req.raw));
@@ -133,23 +134,33 @@ export class MatchRoom extends DurableObject<Env> {
   }
   private async commitBall() {
     const b = deliver(this.score);
-    await this.env.DB.batch(deliveryWrites(this.env.DB, this.score, b));
+    const { writes, settlementIndex } = deliveryWrites(
+      this.env.DB,
+      this.score,
+      b,
+    );
+    const results = await this.env.DB.batch(writes);
     this.score = b.score;
     this.due = b.ts + interval;
     this.hub.publish({ seq: b.seq, body: JSON.stringify(b) });
     if (this.env.FIXTURE !== "true") await this.schedule();
+    if (settlementIndex >= 0 && results[settlementIndex].meta.changes) {
+      const { results: ranks } = await this.env.DB.prepare(rankingSQL).all();
+      this.hub.broadcast({ type: "leaderboard", seq: b.seq, ranks });
+    }
     return b;
   }
   async picks(id: number) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const { results } = await this.env.DB.prepare(
-        "SELECT innings,over_no AS [over],bucket,points,result FROM predictions WHERE match_id='demo' AND user_id=? ORDER BY innings DESC,over_no DESC",
+        "SELECT innings,over_no AS [over],bucket,points,result,actual_runs AS runs FROM predictions WHERE match_id='demo' AND user_id=? ORDER BY innings DESC,over_no DESC",
       )
         .bind(id)
         .all<{
           innings: number;
           over: number;
           bucket: string;
+          runs: number | null;
           points: number | null;
           result: string | null;
         }>();
@@ -259,15 +270,18 @@ export class MatchRoom extends DurableObject<Env> {
         ranks: [],
         chat: [],
       });
+    if (pathname.endsWith("/leaderboard"))
+      return Response.json(
+        (await this.env.DB.prepare(rankingSQL).all()).results,
+        { headers: { "Cache-Control": "no-store" } },
+      );
     if (pathname.endsWith("/updates")) {
       const db = this.env.DB;
       const [chat, ranks, commentary] = await db.batch([
         db.prepare(
           "SELECT c.id,u.name,c.body AS text,c.created_ms AS ts FROM chat c JOIN users u ON u.id=c.user_id WHERE match_id='demo' ORDER BY c.id DESC LIMIT 50",
         ),
-        db.prepare(
-          "SELECT u.id,u.name,sum(p.points) AS points FROM predictions p JOIN users u ON p.user_id=u.id WHERE match_id='demo' AND p.points IS NOT NULL GROUP BY u.id ORDER BY points DESC,max(p.settled_seq),u.id LIMIT 100",
-        ),
+        db.prepare(rankingSQL),
         db
           .prepare(
             "SELECT seq,commentary AS line FROM balls WHERE match_id='demo' AND innings>=? AND commentary IS NOT NULL AND seq<=? ORDER BY seq",
@@ -278,6 +292,7 @@ export class MatchRoom extends DurableObject<Env> {
         {
           chat: chat.results.reverse(),
           ranks: ranks.results,
+          seq: s.seq,
           commentary: commentary.results,
         },
         { headers: { "Cache-Control": "no-store" } },

@@ -38,6 +38,7 @@ type PickRow = {
   bucket: string;
   points: number | null;
   void: boolean;
+  runs?: number | null;
 };
 type Account = { token: string; user: { id: number; name: string } };
 const base = "/api/matches/demo";
@@ -97,6 +98,7 @@ function useLive() {
       retryTimer = 0,
       heartbeat = 0,
       generation = 0;
+    let rankSeq = 0;
     let current = cached(),
       delay = 500;
     function save(d: Snapshot) {
@@ -129,6 +131,7 @@ function useLive() {
     }
     async function refreshExtras(id: number) {
       const extras: {
+        seq: number;
         chat: Chat[];
         ranks: Rank[];
         commentary: { seq: number; line: string }[];
@@ -141,7 +144,7 @@ function useLive() {
       save({
         ...current,
         chat: [...chat.values()].sort((a, b) => a.id - b.id).slice(-50),
-        ranks: extras.ranks,
+        ranks: extras.seq < rankSeq ? current.ranks : extras.ranks,
         balls: current.balls.map((b) =>
           !b.line && lines.has(b.seq) ? { ...b, line: lines.get(b.seq)! } : b,
         ),
@@ -218,8 +221,10 @@ function useLive() {
                 b.seq === m.seq ? { ...b, line: m.line } : b,
               ),
             });
-          } else if (m.type === "leaderboard") save({ ...d, ranks: m.ranks });
-          else if (m.type === "chat")
+          } else if (m.type === "leaderboard") {
+            rankSeq = m.seq;
+            save({ ...d, ranks: m.ranks });
+          } else if (m.type === "chat")
             save({
               ...d,
               chat: [
@@ -302,18 +307,29 @@ function App() {
     );
     return () => clearTimeout(timer);
   }, [account]);
-  const refresh = () =>
-    account &&
-    live &&
-    api(base + "/predictions", undefined, account.token)
-      .then(setPicks)
-      .catch(() => {
+  const requestId = useRef(0);
+  async function refresh() {
+    const id = ++requestId.current;
+    if (!account || !live) return;
+    try {
+      const history = await api(
+        base + "/predictions",
+        undefined,
+        account.token,
+      );
+      if (id === requestId.current) setPicks(history);
+    } catch (error) {
+      if (id !== requestId.current) return;
+      if (error instanceof Error && error.message === "Sign in required") {
         login(undefined);
         setPicks([]);
-      });
+      } else alert("Could not refresh your picks. Reopen Ranks to retry.");
+    }
+  }
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [
+    tab,
     account,
     s?.innings,
     s?.started,
@@ -407,6 +423,15 @@ function App() {
       </button>
     );
   });
+  const position = ranks.findIndex((r) => r.id === account?.user.id);
+  const settled = picks.filter((p) => p.points !== null && !p.void);
+  const locked = picks.find(
+    (p) =>
+      !p.void &&
+      p.points === null &&
+      p.innings === s.innings &&
+      p.over === s.started,
+  );
   const prediction = (
     <section className="predict">
       <div className="sectionHead">
@@ -456,47 +481,106 @@ function App() {
             : "That prediction window closed."}
         </small>
       )}
-      {pick && <small>Prediction saved · {pick.bucket} runs</small>}
+      <div role="status" className="pickState">
+        {busy === "pick"
+          ? "Saving prediction…"
+          : pick
+            ? "Saved · " + pick.bucket + " runs"
+            : null}
+        {locked && (
+          <div>
+            Over {locked.over} · Locked · Your pick {locked.bucket}
+          </div>
+        )}
+      </div>
       {target.innings !== s.innings && <small>Next innings</small>}
     </section>
   );
   const leaderboard = (
-    <section>
-      <h2>Leaderboard</h2>
-      {account && ranks.some((r) => r.id === account.user.id) && (
-        <small>
-          Your rank · #{ranks.findIndex((r) => r.id === account.user.id) + 1}
-        </small>
-      )}
-      {!ranks.length ? (
+    <section className="ladder">
+      <h2>{tab === 2 ? "Live rankings" : "Leaderboard"}</h2>
+      {ranks.length === 0 ? (
         <p>Predict an over to join the rankings.</p>
       ) : (
-        ranks.slice(0, tab === 2 ? 100 : 3).map((r, i) => (
-          <div key={r.id} className="rank">
-            <span>{i + 1}</span>
-            <i>{r.name[0]}</i>
-            <strong>{r.name}</strong>
-            <b>{r.points} pts</b>
-          </div>
-        ))
-      )}
-      {tab === 2 && (
         <>
-          <h2>My predictions</h2>
-          {!picks.length && <p>No predictions yet.</p>}
-          {picks.map((p) => (
-            <p key={p.innings + "-" + p.over}>
-              Innings {p.innings} · Over {p.over} · {p.bucket} runs ·{" "}
-              {p.void
-                ? "Void"
-                : p.points === null
-                  ? "Pending"
-                  : "+" + p.points + " pts"}
-            </p>
+          <div className="rankLabels">
+            <span>#　 Fan</span>
+            <span>Points</span>
+          </div>
+          {ranks.slice(0, tab === 2 ? ranks.length : 3).map((r, i) => (
+            <div key={r.id} className="rank" data-self={position === i}>
+              <span>{i + 1}</span>
+              <i>{r.name[0]}</i>
+              <strong>{position === i ? "You" : r.name}</strong>
+              <b>{r.points}</b>
+            </div>
           ))}
         </>
       )}
+      {tab !== 2 && (
+        <button className="rankLink" onClick={() => navigate(2)}>
+          View all rankings →
+        </button>
+      )}
     </section>
+  );
+  const personal = (
+    <div className="personal">
+      {account ? (
+        <div className="myStats" aria-live="polite">
+          <b>You</b>
+          <span>Rank {position < 0 ? "—" : "#" + (position + 1)}</span>
+          <b>{ranks[position]?.points ?? 0} pts</b>
+          <span>
+            {settled.filter((p) => p.points === 10).length}/{settled.length}{" "}
+            exact
+          </span>
+        </div>
+      ) : (
+        <button className="rankLink" onClick={() => open(true)}>
+          Sign in to track your picks
+        </button>
+      )}
+      {prediction}
+      <h2>My predictions</h2>
+      {!picks.length ? (
+        <p>No predictions yet.</p>
+      ) : (
+        <div className="tableWrap">
+          <table aria-label="My predictions">
+            <thead>
+              <tr>
+                <th>Over</th>
+                <th>My pick</th>
+                <th>Runs</th>
+                <th>Points</th>
+              </tr>
+            </thead>
+            <tbody>
+              {picks.map((p) => (
+                <tr key={p.innings + "-" + p.over}>
+                  <td>
+                    G{Math.ceil(p.innings / 2)} ·{" "}
+                    {p.innings % 2 ? "AUS" : "IND"} {p.over}
+                  </td>
+                  <td>{p.bucket}</td>
+                  <td>{p.runs ?? "—"}</td>
+                  <td>
+                    {p.void
+                      ? "Void"
+                      : p.points !== null
+                        ? "+" + p.points
+                        : p === pick
+                          ? "Saved"
+                          : "Locked"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
   const room = (
     <section>
@@ -801,8 +885,17 @@ function App() {
             </>
           ) : tab === 2 ? (
             <>
-              {prediction}
-              {leaderboard}
+              <div className="rankHero">
+                <Trophy />
+                <h1>Leaderboard</h1>
+                <small>
+                  {status} · {s.team} {s.runs}/{s.wickets} ({overs(s.legal)})
+                </small>
+              </div>
+              <div className="rankGrid">
+                {leaderboard}
+                {personal}
+              </div>
             </>
           ) : (
             room

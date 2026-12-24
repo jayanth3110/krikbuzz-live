@@ -1,6 +1,12 @@
 import { interval } from "./clock.ts";
 import { bucket, teams, type Ball, type State } from "../../server/score.ts";
 
+// A later zero-point pick does not change when a fan reached their total.
+export const rankingSQL = `SELECT u.id,u.name,sum(p.points) AS points
+ FROM predictions p JOIN users u ON p.user_id=u.id
+ WHERE p.match_id='demo' AND p.points IS NOT NULL
+ GROUP BY u.id ORDER BY points DESC,
+ coalesce(max(CASE WHEN p.points>0 THEN p.settled_seq END),min(p.settled_seq)),u.id`;
 // The D1 batch commits the snapshot, pending commentary and any settlement together.
 export function deliveryWrites(db: D1Database, previous: State, b: Ball) {
   const writes: D1PreparedStatement[] = [];
@@ -27,16 +33,18 @@ export function deliveryWrites(db: D1Database, previous: State, b: Ball) {
       )
       .bind(b.seq, b.innings, b.over, JSON.stringify(b), b.ts + interval, b.ts),
   );
+  let settlementIndex = -1;
   if (b.legal && s.legal % 6 === 0) {
+    settlementIndex = writes.length;
     const actual = bucket(s.overRuns);
     writes.push(
       db
         .prepare(
-          `UPDATE predictions SET result=?1, settled_seq=?2,
+          `UPDATE predictions SET result=?1, settled_seq=?2, actual_runs=?5,
    points=CASE WHEN bucket=?1 THEN 10 WHEN bucket='6-10' OR ?1='6-10' THEN 3 ELSE 0 END
    WHERE match_id='demo' AND innings=?3 AND over_no=?4 AND result IS NULL`,
         )
-        .bind(actual, b.seq, b.innings, b.over),
+        .bind(actual, b.seq, b.innings, b.over, s.overRuns),
     );
   }
   if (s.ended) {
@@ -56,5 +64,5 @@ export function deliveryWrites(db: D1Database, previous: State, b: Ball) {
           .bind(s.outcome, b.seq, s.game),
       );
   }
-  return writes;
+  return { writes, settlementIndex };
 }

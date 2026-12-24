@@ -831,3 +831,107 @@ body {
     padding-bottom: 12px;
   }
 }
+.rankHero {
+  background: linear-gradient(
+    105deg,
+    #0b2037 55%,
+    #78f6c5 55% 58%,
+    #123449 58%
+  );
+  padding: 16px 20px;
+  border-radius: 12px;
+}
+.rankHero svg {
+  float: right;
+  width: 64px;
+  height: 64px;
+  color: #ffda87;
+}
+.rankHero h1 {
+  margin: 0 0 6px;
+}
+.rankHero small,
+.rankLink,
+.rank b,
+.personal td:last-child,
+.pickState {
+  color: var(--mint);
+}
+.rankGrid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 24px;
+}
+.rankLabels,
+.myStats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.rankLabels {
+  color: var(--dim);
+  padding: 6px 10px;
+  border-block: var(--rule);
+}
+.rank {
+  border-bottom: var(--rule);
+  padding: 12px 10px;
+}
+.rank span {
+  min-width: 20px;
+}
+.rank[data-self="true"],
+.myStats {
+  background: #0b2c32;
+  border-left: 3px solid var(--mint);
+}
+.personal {
+  min-width: 0;
+  padding: 22px 0;
+}
+.personal h2 {
+  margin-top: 12px;
+}
+.personal table {
+  font-size: 14px;
+}
+.myStats {
+  border-radius: 9px;
+  padding: 14px 10px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rankLink {
+  min-height: 44px;
+  font-weight: 650;
+}
+.pickState {
+  font-size: 14px;
+  line-height: 1.7;
+  margin-top: 6px;
+}
+.pickState:empty {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .rankGrid {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .personal {
+    order: -1;
+    padding-bottom: 0;
+  }
+  .personal table {
+    font-size: 13px;
+  }
+  .rankHero h1 {
+    font-size: 24px;
+  }
+  .rankHero svg {
+    width: 46px;
+    height: 46px;
+  }
+}

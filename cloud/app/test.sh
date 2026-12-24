@@ -5,7 +5,12 @@ mkdir -p .wrangler
 STATE_DIR=$(mktemp -d "$PWD/.wrangler/check.XXXXXX")
 export STATE_DIR
 node -e "require('fs').writeFileSync(process.env.STATE_DIR+'/session.env','SESSION_KEY='+crypto.randomUUID(),{mode:384})"
-sh seed.sh > "$STATE_DIR/seed.log"
+if [ "${RANKS:-false}" = true ]; then
+ ../node_modules/.bin/wrangler d1 migrations apply krikbuzz-live --config wrangler.json --local --persist-to "$STATE_DIR" > "$STATE_DIR/seed.log"
+ ../node_modules/.bin/wrangler d1 execute krikbuzz-live --config wrangler.json --local --persist-to "$STATE_DIR" --command "INSERT INTO users VALUES(1,'owner@example.invalid','Owner','disabled',0,'admin')" > "$STATE_DIR/admin.log"
+else
+ sh seed.sh > "$STATE_DIR/seed.log"
+fi
 run() (
  ../node_modules/.bin/wrangler dev --config wrangler.json --local --var FIXTURE:"${FIXTURE:-true}" --env-file "$STATE_DIR/session.env" --persist-to "$STATE_DIR" --port 8897 >.wrangler/check.log 2>&1 &
  pid=$!
@@ -13,6 +18,7 @@ run() (
  for i in $(seq 1 40); do
    kill -0 "$pid" || break
    if curl -fsS http://127.0.0.1:8897/api/health >/dev/null 2>&1; then
+     if [ "${RANKS:-false}" = true ]; then node rank-check.mjs; exit 0; fi
      if [ "${REALTIME:-false}" = true ]; then
        node realtime-check.mjs "$@"
        exit 0
@@ -38,6 +44,7 @@ if [ "${REALTIME:-false}" = true ]; then
   run --restart
   exit 0
 fi
+if [ "${RANKS:-false}" = true ]; then run; exit 0; fi
 run --browser
 echo 'Restarting local Worker'
 run

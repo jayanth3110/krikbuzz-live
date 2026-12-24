@@ -96,6 +96,11 @@ export class Hub {
       } else this.deliver(ws, p, frame);
     }
   }
+  broadcast(event: unknown) {
+    const body = JSON.stringify(event);
+    // Replaying clients refresh the latest totals after ready.
+    for (const [ws, p] of this.peers) if (!p.pending) this.send(ws, body);
+  }
   ping(ws: Socket) {
     const peer = this.peers.get(ws);
     if (peer)
