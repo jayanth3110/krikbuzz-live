@@ -1034,3 +1034,145 @@ body {
 .krik small {
   color: var(--dim);
 }
+.skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  padding: 12px 16px;
+  z-index: 20;
+  background: var(--mint);
+  color: #050e1b;
+  border-radius: 8px;
+  transform: translateY(-150%);
+}
+.skip:focus {
+  transform: none;
+}
+#match-content:focus {
+  outline: none;
+}
+html {
+  scroll-padding-block: 76px 96px;
+}
+button:disabled:not([aria-pressed="true"]) {
+  cursor: not-allowed;
+}
+button[aria-pressed="true"]:hover,
+.jump:hover,
+dialog form button:hover {
+  color: #051721;
+}
+.error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: 92%;
+  border: 1px solid #fc897d;
+}
+.error button,
+.close {
+  min-width: 36px;
+  min-height: 36px;
+}
+dialog .error {
+  position: static;
+  transform: none;
+  margin: 12px auto 0;
+}
+dialog::backdrop {
+  background: #020812cc;
+}
+dialog input {
+  background: #071424;
+  border: 1px solid #456077;
+  min-height: 44px;
+}
+dialog > button:not(.close) {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  font-size: 14px;
+}
+.guestExit {
+  color: var(--dim);
+}
+dialog {
+  max-height: 92dvh;
+  overflow: auto;
+}
+@media (max-width: 600px) {
+  dialog {
+    margin: auto auto 0;
+    width: 100%;
+    max-width: 100%;
+    padding: 18px 18px calc(12px + env(safe-area-inset-bottom));
+    border-radius: 20px 20px 0 0;
+    border-top: 1px solid #40566a;
+  }
+  dialog form {
+    padding: 0;
+    border: none;
+    background: none;
+  }
+  dialog h2 {
+    padding: 6px 0;
+  }
+}
+@media (max-width: 355px) {
+  .sectionHead,
+  .strip,
+  .chips,
+  .choices {
+    flex-wrap: wrap;
+  }
+  .choices button {
+    flex-basis: 100%;
+  }
+  .logo {
+    font-size: 18px;
+  }
+  footer button {
+    min-width: 0;
+    font-size: 11px;
+  }
+  .jump {
+    max-width: 95%;
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (min-width: 1024px) {
+  header > div {
+    height: auto;
+    min-height: 72px;
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  nav {
+    flex-wrap: wrap;
+    min-width: 0;
+    row-gap: 0;
+  }
+  nav button {
+    height: 72px;
+  }
+  aside {
+    min-width: 0;
+  }
+  .metrics,
+  .choices {
+    flex-wrap: wrap;
+  }
+  .choices button {
+    min-height: 48px;
+  }
+}

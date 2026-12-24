@@ -33,6 +33,7 @@ run() (
    kill -0 "$pid" || break
    if curl -fsS http://127.0.0.1:8897/api/health >/dev/null 2>&1; then
      if [ "${COMMENTARY:-false}" = true ]; then node --experimental-transform-types commentary-check.mjs; exit 0; fi
+     if [ "${USABILITY:-false}" = true ]; then node usability.mjs; node ui-check.mjs; exit 0; fi
      if [ "${ASK:-false}" = true ]; then node ask-check.mjs; exit 0; fi
      if [ "${CHAT:-false}" = true ]; then node chat-check.mjs; exit 0; fi
      if [ "${RANKS:-false}" = true ]; then node rank-check.mjs; exit 0; fi
@@ -61,7 +62,7 @@ if [ "${REALTIME:-false}" = true ]; then
   run --restart
   exit 0
 fi
-if [ "${ASK:-false}" = true ] || [ "${COMMENTARY:-false}" = true ] || [ "${CHAT:-false}" = true ] || [ "${RANKS:-false}" = true ]; then run; exit 0; fi
+if [ "${USABILITY:-false}" = true ] || [ "${ASK:-false}" = true ] || [ "${COMMENTARY:-false}" = true ] || [ "${CHAT:-false}" = true ] || [ "${RANKS:-false}" = true ]; then run; exit 0; fi
 run --browser
 echo 'Restarting local Worker'
 run

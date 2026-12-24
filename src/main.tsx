@@ -101,6 +101,7 @@ function cached(): Snapshot | null {
   }
 }
 function useLive() {
+  const reconnect = useRef<() => void>(() => {});
   const [data, set] = useState<Snapshot | null>(cached),
     [status, show] = useState("Connecting");
   useEffect(() => {
@@ -248,6 +249,7 @@ function useLive() {
         if (id === generation) retry();
       }
     }
+    reconnect.current = connect;
     void connect();
     const offline = () => {
       disconnect();
@@ -262,12 +264,12 @@ function useLive() {
       window.removeEventListener("online", connect);
     };
   }, []);
-  return { data, status };
+  return { data, status, reconnect };
 }
 const tabs = ["Live", "Scorecard", "Ranks", "Chat"];
 const icons = [Radio, ClipboardList, Trophy, MessageCircle];
 function App() {
-  const { data, status } = useLive();
+  const { data, status, reconnect } = useLive();
   const [tab, go] = useState(0),
     [account, login] = useState<Account>(),
     [auth, open] = useState(false),
@@ -299,7 +301,7 @@ function App() {
       seq?: number;
       game?: number;
     }>(),
-    [busy, setBusy] = useState(""),
+    [busy, setBusy] = useState<Record<string, boolean>>({}),
     [error, alert] = useState("");
   const [draft, draftPick] = useState<PickRow>();
   const [picks, setPicks] = useState<PickRow[]>([]),
@@ -318,9 +320,11 @@ function App() {
     return () => window.removeEventListener("scroll", scroll);
   }, []);
   useEffect(() => {
-    if (auth) dialog.current?.showModal();
-    else dialog.current?.close();
-  }, [auth]);
+    if (auth) {
+      dialog.current?.showModal();
+      dialog.current?.querySelector("input")?.focus();
+    } else dialog.current?.close();
+  }, [auth, signup]);
   useEffect(() => {
     if (!compact || tab !== 0) freeze(null);
     else if (!frozen && data) freeze(data.balls);
@@ -335,6 +339,7 @@ function App() {
       () => {
         login(undefined);
         setPicks([]);
+        alert("Session expired. Sign in again to participate.");
       },
       Math.max(0, exp * 1000 - Date.now()),
     );
@@ -356,6 +361,7 @@ function App() {
       if (error instanceof Error && error.message === "Sign in required") {
         login(undefined);
         setPicks([]);
+        alert("Session expired. Sign in again to participate.");
       } else alert("Could not refresh your picks. Reopen Ranks to retry.");
     }
   }
@@ -371,19 +377,21 @@ function App() {
     live,
   ]);
   async function run(key: string, action: () => Promise<void>) {
-    if (busy) return;
+    if (busy[key]) return;
     alert("");
-    setBusy(key);
+    setBusy((prev) => ({ ...prev, [key]: true }));
     try {
       await action();
     } catch (e: any) {
+      if (key === "pick") void refresh();
       alert(e.message);
       if (e.message === "Sign in required") {
         login(undefined);
+        setPicks([]);
         open(true);
       }
     } finally {
-      setBusy("");
+      setBusy((prev) => ({ ...prev, [key]: false }));
     }
   }
   if (!data || !s)
@@ -394,7 +402,7 @@ function App() {
         {status === "Offline"
           ? "Offline · No saved score"
           : status + " to the match…"}{" "}
-        <button onClick={() => location.reload()}>Retry</button>
+        <button onClick={() => reconnect.current()}>Retry</button>
       </main>
     );
   const { balls, chat, ranks } = data;
@@ -429,6 +437,9 @@ function App() {
     setPrior(null);
     go(i);
     window.scrollTo(0, 0);
+    requestAnimationFrame(() =>
+      document.getElementById("match-content")?.focus({ preventScroll: true }),
+    );
   };
   const Speech =
     (window as any).SpeechRecognition ||
@@ -478,15 +489,25 @@ function App() {
             : "Locks in " + (6 - (s.legal % 6)) + " legal balls"}
         </small>
       </div>
-      <div className="choices">
+      <div
+        className="choices"
+        role="group"
+        aria-label={"Predict runs for over " + target.over}
+      >
         {buckets.map((b, i) => (
           <button
             key={b}
             aria-pressed={pick?.bucket === b}
-            disabled={!!pick || !!busy || !live}
+            disabled={!!pick || busy.pick || !live}
             onClick={() =>
               account
                 ? run("pick", async () => {
+                    draftPick({
+                      ...target,
+                      bucket: b,
+                      points: null,
+                      void: false,
+                    });
                     await api(
                       base + "/predictions",
                       { ...target, bucket: b },
@@ -509,15 +530,15 @@ function App() {
           </button>
         ))}
       </div>
-      {draft && account && !pick && (
-        <small>
+      {draft && account && !pick && !busy.pick && (
+        <small role="status">
           {draft.innings === target.innings && draft.over === target.over
             ? "Tap " + draft.bucket + " to confirm your choice."
             : "That prediction window closed."}
         </small>
       )}
       <div role="status" className="pickState">
-        {busy === "pick"
+        {busy.pick
           ? "Saving prediction…"
           : pick
             ? "Saved · " + pick.bucket + " runs"
@@ -690,7 +711,7 @@ function App() {
           placeholder="Type a message…"
           value={message}
           maxLength={200}
-          readOnly={busy === "chat"}
+          readOnly={busy.chat}
           required
           onChange={(e) => {
             setChatError("");
@@ -698,7 +719,7 @@ function App() {
           }}
         />
         <button
-          disabled={!live || !!busy || !!cooldown || !message.trim()}
+          disabled={!live || busy.chat || !!cooldown || !message.trim()}
           aria-label="Send message"
         >
           <Send />
@@ -707,19 +728,25 @@ function App() {
       <small role="status">
         {cooldown
           ? "Try again in " + cooldown + "s"
-          : busy === "chat"
+          : busy.chat
             ? "Checking your message…"
             : "5 messages per 10 seconds"}
       </small>
     </section>
   );
   const err = error && (
-    <button className="error" role="alert" onClick={() => alert("")}>
-      {error} ×
-    </button>
+    <div className="error" role="alert">
+      {error}{" "}
+      <button aria-label="Dismiss error" onClick={() => alert("")}>
+        <X />
+      </button>
+    </div>
   );
   return (
     <>
+      <a className="skip" href="#match-content">
+        Skip to match content
+      </a>
       <header>
         <div>
           <button className="logo" onClick={() => navigate(0)}>
@@ -763,11 +790,16 @@ function App() {
             timeZone: "Asia/Kolkata",
           })}{" "}
           IST
-          <button onClick={() => location.reload()}>Retry</button>
+          <button onClick={() => reconnect.current()}>Retry</button>
         </div>
       )}
       {!auth && err}
-      <main className={tab ? "sub" : ""}>
+      <main
+        id="match-content"
+        tabIndex={-1}
+        aria-label={tabs[tab]}
+        className={tab ? "sub" : ""}
+      >
         <article>
           {tab === 0 ? (
             <>
@@ -778,7 +810,11 @@ function App() {
                 <h3>
                   {s.team === "IND" ? "🇮🇳" : "🇦🇺"} {s.team}
                 </h3>
-                <div className="score" aria-live="polite">
+                <div
+                  className="score"
+                  aria-atomic="true"
+                  aria-live={compact ? "off" : "polite"}
+                >
                   {s.runs}/{s.wickets} <strong>({overs(s.legal)})</strong>
                 </div>
                 <h3>
@@ -884,7 +920,7 @@ function App() {
               <div className="mobile">{prediction}</div>
               <section className="ask" aria-label="Krik AI">
                 <div role="status">
-                  {busy === "ask"
+                  {busy.ask
                     ? "Checking the scorecard…"
                     : reply && (
                         <div className="krik">
@@ -918,7 +954,7 @@ function App() {
                   <input
                     required
                     maxLength={300}
-                    readOnly={busy === "ask"}
+                    readOnly={busy.ask}
                     value={question}
                     onChange={(e) => ask(e.target.value)}
                     placeholder="Ask the match"
@@ -943,7 +979,7 @@ function App() {
                   ) : (
                     <button
                       aria-label="Ask"
-                      disabled={(!live && status !== "Preview") || !!busy}
+                      disabled={(!live && status !== "Preview") || busy.ask}
                     >
                       <ArrowRight />
                     </button>
@@ -964,7 +1000,7 @@ function App() {
                   ].map((q) => (
                     <button
                       key={q}
-                      disabled={(!live && status !== "Preview") || !!busy}
+                      disabled={(!live && status !== "Preview") || busy.ask}
                       onClick={() => askNow(q)}
                     >
                       {q}
@@ -1045,13 +1081,19 @@ function App() {
             : ""}
         </button>
       )}
-      <footer>{nav}</footer>
+      <footer role="navigation" aria-label="Match">
+        {nav}
+      </footer>
       <dialog
         ref={dialog}
         aria-labelledby="account-title"
-        onClose={(e) => {
-          e.currentTarget.querySelector("form")?.reset();
+        onCancel={(e) => {
+          e.preventDefault();
           open(false);
+        }}
+        onClose={(e) => {
+          if (!e.currentTarget.open)
+            e.currentTarget.querySelector("form")?.reset();
         }}
       >
         <button
@@ -1065,6 +1107,7 @@ function App() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (status === "Offline") return;
             const form = e.currentTarget;
             const body = Object.fromEntries(new FormData(form));
             run("login", async () => {
@@ -1104,17 +1147,25 @@ function App() {
             minLength={8}
             required
           />
-          <button disabled={!!busy}>
-            {signup ? "Create account" : "Sign in"}
+          <button disabled={busy.login || status === "Offline"}>
+            {busy.login
+              ? "Please wait…"
+              : signup
+                ? "Create account"
+                : "Sign in"}
           </button>
         </form>
         <button
+          disabled={busy.login}
           onClick={() => {
             alert("");
             register(!signup);
           }}
         >
           {signup ? "Already registered? Sign in" : "New fan? Create account"}
+        </button>
+        <button className="guestExit" onClick={() => open(false)}>
+          Continue as guest
         </button>
         {auth && err}
       </dialog>
