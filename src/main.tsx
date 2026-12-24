@@ -292,7 +292,13 @@ function App() {
   }, [tab, data?.chat.at(-1)?.id]);
   const [message, setMessage] = useState(""),
     [question, ask] = useState(""),
-    [reply, answer] = useState(""),
+    [reply, answer] = useState<{
+      question: string;
+      answer: string;
+      context?: string;
+      seq?: number;
+      game?: number;
+    }>(),
     [busy, setBusy] = useState(""),
     [error, alert] = useState("");
   const [draft, draftPick] = useState<PickRow>();
@@ -412,7 +418,9 @@ function App() {
     : "First innings";
   const askNow = (q: string) =>
     run("ask", async () => {
-      answer((await api(base + "/ask", { question: q })).answer);
+      if (!q.trim() || !(live || status === "Preview")) return;
+      const result = await api(base + "/ask", { question: q.trim() });
+      answer({ ...result, question: q.trim() });
       ask("");
     });
   const navigate = (i: number) => {
@@ -874,7 +882,32 @@ function App() {
                 )}
               </div>
               <div className="mobile">{prediction}</div>
-              <section className="ask">
+              <section className="ask" aria-label="Krik AI">
+                <div role="status">
+                  {busy === "ask"
+                    ? "Checking the scorecard…"
+                    : reply && (
+                        <div className="krik">
+                          <h2>
+                            <Sparkles /> Krik AI
+                          </h2>
+                          <p>{reply.question}</p>
+                          <div>
+                            {reply.answer}
+                            {reply.context && (
+                              <small>
+                                {reply.context} · Ball {reply.seq}
+                              </small>
+                            )}
+                            {reply.game === s.game && (
+                              <button onClick={() => navigate(1)}>
+                                View scorecard →
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -885,6 +918,7 @@ function App() {
                   <input
                     required
                     maxLength={300}
+                    readOnly={busy === "ask"}
                     value={question}
                     onChange={(e) => ask(e.target.value)}
                     placeholder="Ask the match"
@@ -907,25 +941,36 @@ function App() {
                       <Mic />
                     </button>
                   ) : (
-                    <button aria-label="Ask" disabled={!live || !!busy}>
+                    <button
+                      aria-label="Ask"
+                      disabled={(!live && status !== "Preview") || !!busy}
+                    >
                       <ArrowRight />
                     </button>
                   )}
                 </form>
                 <div className="chips">
-                  {["Top scorer?", "Last over?"].map((q) => (
+                  {[
+                    ...(balls.length ? ["Top scorer?"] : []),
+                    ...(s.legal >= 6 ? ["Last over?"] : []),
+                    ...(reply
+                      ? [
+                          s.target && !s.ended
+                            ? "Required run rate?"
+                            : "Current run rate?",
+                          "Who took the wickets?",
+                        ]
+                      : []),
+                  ].map((q) => (
                     <button
                       key={q}
-                      disabled={!live || !!busy}
+                      disabled={(!live && status !== "Preview") || !!busy}
                       onClick={() => askNow(q)}
                     >
                       {q}
                       <ArrowRight />
                     </button>
                   ))}
-                </div>
-                <div role="status">
-                  {busy === "ask" ? "Checking the scorecard…" : reply}
                 </div>
               </section>
               <h2 className="feedTitle">Commentary</h2>

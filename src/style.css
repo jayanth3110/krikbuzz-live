@@ -988,3 +988,49 @@ body {
   margin-left: 5px;
   white-space: nowrap;
 }
+.ask .chips {
+  flex-wrap: wrap;
+}
+.ask .chips button {
+  min-width: 130px;
+}
+.ask [role="status"]:has(.krik) {
+  padding: 4px 0 16px;
+}
+.krik {
+  color: white;
+  overflow-wrap: anywhere;
+}
+.krik h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-style: italic;
+}
+.krik svg,
+.krik button {
+  color: var(--mint);
+}
+.krik p,
+.krik > div {
+  width: fit-content;
+  max-width: 88%;
+  border: 1px solid #3b586d;
+  border-radius: 14px;
+  padding: 12px 15px;
+  background: #102239;
+}
+.krik p {
+  margin: 8px 0 10px auto;
+  color: white;
+  background: #1b3048;
+}
+.krik small,
+.krik button {
+  display: block;
+  font-size: 13px;
+  margin-top: 7px;
+}
+.krik small {
+  color: var(--dim);
+}

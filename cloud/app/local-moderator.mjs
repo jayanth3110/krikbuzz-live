@@ -5,7 +5,9 @@ if (!choose) throw Error("Set MODEL_PATH to the local GGUF file");
 createServer(async (req, res) => {
   if (
     req.method !== "POST" ||
-    (req.url !== "/moderate" && req.url !== "/commentary") ||
+    (req.url !== "/moderate" &&
+      req.url !== "/commentary" &&
+      req.url !== "/ask") ||
     req.headers.host !== "127.0.0.1:8898"
   ) {
     res.writeHead(404).end();
@@ -18,7 +20,7 @@ createServer(async (req, res) => {
       if (body.length > 4096) throw Error();
     }
     const { prompt, options } = JSON.parse(body);
-    if (req.url === "/commentary") {
+    if (req.url === "/commentary" || req.url === "/ask") {
       if (
         !Array.isArray(options) ||
         options.length > 4 ||

@@ -10,6 +10,7 @@ import {
   windowFor,
   type Ball,
 } from "../../server/score.ts";
+import { ask } from "./ask.ts";
 import { Commentary } from "./commentary.ts";
 import { Hub } from "./hub.ts";
 import { deliveryWrites, rankingSQL } from "./scoring.ts";
@@ -25,6 +26,24 @@ type Env = Moderator & {
 };
 const app = new Hono<{ Bindings: Env }>();
 app.route("/api/auth", identity);
+app.post(
+  "/api/matches/demo/ask",
+  bodyLimit({
+    maxSize: 4096,
+    onError: (c) => c.json({ error: "Question too long" }, 413),
+  }),
+  async (c) => {
+    const body = await c.req.json<{ question: unknown }>().catch(() => null);
+    const q = body?.question;
+    if (typeof q !== "string" || !q.trim() || q.length > 300)
+      return c.json({ error: "Enter a question up to 300 characters." }, 400);
+    try {
+      return c.json(await ask(c.env, q.trim()));
+    } catch {
+      return c.json({ error: "Krik AI is unavailable. Please retry." }, 503);
+    }
+  },
+);
 app.post(
   "/api/matches/demo/chat",
   bodyLimit({
