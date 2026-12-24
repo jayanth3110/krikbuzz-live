@@ -11,7 +11,7 @@
   "scripts": {
     "app:build": "npm --prefix .. run build && ../node_modules/.bin/tsc --noEmit",
     "app:seed": "sh app/seed.sh",
-    "app:dev": "cd app && wrangler dev --config wrangler.json --local --port 8897",
+    "app:dev": "sh app/dev.sh",
     "app:test": "npm run app:build && sh app/test.sh",
     "probe:check": "node app/public-check.mjs"
   }

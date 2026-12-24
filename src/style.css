@@ -935,3 +935,50 @@ body {
     height: 46px;
   }
 }
+.fanRoom .rankHero {
+  margin-bottom: 20px;
+}
+.fanRoom .sectionHead small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--mint);
+}
+.fanRoom .messages > div {
+  margin: 0;
+  padding: 14px 0;
+  border-top: var(--rule);
+}
+.messages [data-self="true"] i {
+  background: var(--mint);
+  color: #051721;
+}
+.fanRoom time {
+  font-size: 12px;
+}
+.fanRoom > small {
+  display: block;
+  color: var(--dim);
+  margin-top: 7px;
+}
+.chatError {
+  padding: 12px;
+  background: #2a1721;
+  color: #ffd2ca;
+  border: 1px solid #ff8376;
+  border-radius: 10px;
+  font-size: 14px;
+  margin: 12px 0;
+}
+.chatError button {
+  float: right;
+  border: 1px solid;
+  border-radius: 7px;
+  padding: 5px 14px;
+}
+.sub .fanRoom {
+  padding-top: 0;
+}
+.sub .messages {
+  max-height: 45dvh;
+}

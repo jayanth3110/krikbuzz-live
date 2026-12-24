@@ -34,3 +34,9 @@ Each socket joins the hub before its replay ceiling is captured. History is read
 After ready, the client reads /api/matches/demo/updates separately for stored messages, rankings and commentary. Those features still need their live producers in later steps.
 
 Run `npm test` and `npm --prefix cloud run app:test` from the root. Then run `REALTIME=true sh cloud/app/test.sh` with port 8897 free. The isolated local run checks 50 viewers, a 30-second outage for ten, a game boundary, an empty backlog, HTTP parity and restart. Latencies use the ball timestamp and the same host clock. Public acceptance is a separate Step 12 run.
+
+## Step 08 • fan chat
+
+Run `npm --prefix cloud run app:dev` after building and applying migrations. With the workspace GGUF model present the local moderator listens only on 127.0.0.1:8898. The default app configuration makes no remote AI calls. For the later public deployment bind Workers AI as AI, omit LOCAL_MODERATOR and validate the free quota before enabling chat. No moderator, an invalid reply or a five-second timeout produces HTTP 503 and withholds the message.
+
+Run `CHAT=true sh cloud/app/test.sh` after building. It uses the existing local model, temporary D1 data, synthetic accounts and headless Chrome. The rolling limit counts valid submissions before moderation. Rejected text never enters the chat table. Only approved, committed messages reach sockets.

@@ -11,6 +11,18 @@ if [ "${RANKS:-false}" = true ]; then
 else
  sh seed.sh > "$STATE_DIR/seed.log"
 fi
+if [ "${CHAT:-false}" = true ]; then
+ FIXTURE=false
+ printf '\nLOCAL_MODERATOR=true\n' >> "$STATE_DIR/session.env"
+ MODEL_PATH="$PWD/../../.tools/model.gguf" node local-moderator.mjs > "$STATE_DIR/model.log" 2>&1 &
+ mod=$!
+ trap 'kill "$mod" 2>/dev/null || true' EXIT
+ for i in $(seq 1 50);do
+   if grep -q 'Local moderator ready' "$STATE_DIR/model.log"; then break;fi
+   sleep .3
+ done
+ grep -q 'Local moderator ready' "$STATE_DIR/model.log" || { tail -8 "$STATE_DIR/model.log";exit 1; }
+fi
 run() (
  ../node_modules/.bin/wrangler dev --config wrangler.json --local --var FIXTURE:"${FIXTURE:-true}" --env-file "$STATE_DIR/session.env" --persist-to "$STATE_DIR" --port 8897 >.wrangler/check.log 2>&1 &
  pid=$!
@@ -18,6 +30,7 @@ run() (
  for i in $(seq 1 40); do
    kill -0 "$pid" || break
    if curl -fsS http://127.0.0.1:8897/api/health >/dev/null 2>&1; then
+     if [ "${CHAT:-false}" = true ]; then node chat-check.mjs; exit 0; fi
      if [ "${RANKS:-false}" = true ]; then node rank-check.mjs; exit 0; fi
      if [ "${REALTIME:-false}" = true ]; then
        node realtime-check.mjs "$@"
@@ -44,7 +57,7 @@ if [ "${REALTIME:-false}" = true ]; then
   run --restart
   exit 0
 fi
-if [ "${RANKS:-false}" = true ]; then run; exit 0; fi
+if [ "${CHAT:-false}" = true ] || [ "${RANKS:-false}" = true ]; then run; exit 0; fi
 run --browser
 echo 'Restarting local Worker'
 run

@@ -13,7 +13,9 @@ import {
 import { Hub } from "./hub.ts";
 import { deliveryWrites, rankingSQL } from "./scoring.ts";
 import { eligible, interval } from "./clock.ts";
-type Env = {
+import { approved, messageText, reserve, type Moderator } from "./chat.ts";
+import { bodyLimit } from "hono/body-limit";
+type Env = Moderator & {
   FIXTURE?: string;
   SESSION_KEY: string;
   AUTH: DurableObjectNamespace<Identity>;
@@ -22,6 +24,41 @@ type Env = {
 };
 const app = new Hono<{ Bindings: Env }>();
 app.route("/api/auth", identity);
+app.post(
+  "/api/matches/demo/chat",
+  bodyLimit({
+    maxSize: 4096,
+    onError: (c) => c.json({ error: "Message too large" }, 413),
+  }),
+  async (c) => {
+    const user = await currentUser(c.env, c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Sign in required" }, 401);
+    const input = await c.req.json<{ text: unknown }>().catch(() => null);
+    const text = messageText(input?.text);
+    if (!text)
+      return c.json({ error: "Enter 1–200 plain text characters." }, 400);
+    const retryAfter = await reserve(c.env.DB, user.id);
+    if (retryAfter) {
+      c.header("Retry-After", String(retryAfter));
+      return c.json({ error: "Chat limit reached", retryAfter }, 429);
+    }
+    try {
+      if (!(await approved(c.env, text)))
+        return c.json(
+          { error: "Keep it respectful. Edit your message and try again." },
+          422,
+        );
+    } catch {
+      return c.json(
+        { error: "Moderation unavailable. Try again shortly." },
+        503,
+      );
+    }
+    return c.json(
+      await c.env.MATCH.getByName("demo").postChat(user.id, user.name, text),
+    );
+  },
+);
 app.post("/api/matches/demo/simulate", async (c) => {
   const user = await currentUser(c.env, c.req.header("Authorization"));
   if (!user) return c.json({ error: "Sign in required" }, 401);
@@ -149,6 +186,20 @@ export class MatchRoom extends DurableObject<Env> {
       this.hub.broadcast({ type: "leaderboard", seq: b.seq, ranks });
     }
     return b;
+  }
+  async postChat(userId: number, name: string, text: string) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const ts = Date.now();
+      const row = await this.env.DB.prepare(
+        "INSERT INTO chat(match_id,user_id,body,created_ms) VALUES ('demo',?,?,?) RETURNING id",
+      )
+        .bind(userId, text, ts)
+        .first<{ id: number }>();
+      if (!row) throw Error("Chat insert failed");
+      const message = { id: row.id, userId, name, text, ts };
+      this.hub.broadcast({ type: "chat", message });
+      return message;
+    });
   }
   async picks(id: number) {
     return this.ctx.blockConcurrencyWhile(async () => {
@@ -279,7 +330,7 @@ export class MatchRoom extends DurableObject<Env> {
       const db = this.env.DB;
       const [chat, ranks, commentary] = await db.batch([
         db.prepare(
-          "SELECT c.id,u.name,c.body AS text,c.created_ms AS ts FROM chat c JOIN users u ON u.id=c.user_id WHERE match_id='demo' ORDER BY c.id DESC LIMIT 50",
+          "SELECT c.id,c.user_id AS userId,u.name,c.body AS text,c.created_ms AS ts FROM chat c JOIN users u ON u.id=c.user_id WHERE match_id='demo' ORDER BY c.id DESC LIMIT 50",
         ),
         db.prepare(rankingSQL),
         db

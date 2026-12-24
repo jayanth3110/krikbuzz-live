@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ShieldCheck,
   Radio,
   ClipboardList,
   Trophy,
@@ -23,7 +24,13 @@ import {
 import "@fontsource-variable/inter/index.css";
 import "@fontsource/anton/latin-400.css";
 import "./style.css";
-type Chat = { id: number; name: string; text: string; ts: number };
+type Chat = {
+  userId: number;
+  id: number;
+  name: string;
+  text: string;
+  ts: number;
+};
 type Rank = { id: number; name: string; points: number };
 type Snapshot = {
   match: State;
@@ -52,6 +59,10 @@ async function api(path: string, body?: unknown, token?: string) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json();
+  if (r.status === 429)
+    throw Object.assign(Error(data.error), {
+      retryAfter: Number(r.headers.get("Retry-After")),
+    });
   if (!r.ok)
     throw Error(
       r.status === 401 && token
@@ -263,6 +274,22 @@ function App() {
     [signup, register] = useState(false);
   const [frozen, freeze] = useState<Ball[] | null>(null);
   const [prior, setPrior] = useState<Ball[] | null>(null);
+  const [chatError, setChatError] = useState("");
+  const [cooldown, setCooldown] = useState(0);
+  const composer = useRef<HTMLInputElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = setTimeout(
+      () => setCooldown((n) => Math.max(0, n - 1)),
+      1000,
+    );
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+  useEffect(() => {
+    const node = log.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [tab, data?.chat.at(-1)?.id]);
   const [message, setMessage] = useState(""),
     [question, ask] = useState(""),
     [reply, answer] = useState(""),
@@ -583,48 +610,99 @@ function App() {
     </div>
   );
   const room = (
-    <section>
-      <h2>Fan chat</h2>
-      <div className="messages" role="log">
+    <section className="fanRoom">
+      {tab === 3 && (
+        <div className="rankHero">
+          <h1>
+            {s.team} {s.runs}/{s.wickets} ({overs(s.legal)})
+          </h1>
+          <small>
+            {status} · {chase}
+          </small>
+        </div>
+      )}
+      <div className="sectionHead">
+        <h2>Fan chat</h2>
+        <small>
+          <ShieldCheck size={16} />
+          Moderated
+        </small>
+      </div>
+      <div className="messages" ref={log} role="log" aria-label="Fan messages">
         {!chat.length && <p>Start the conversation.</p>}
-        {[...chat].reverse().map((c) => (
-          <div key={c.id}>
+        {chat.map((c) => (
+          <div key={c.id} data-self={account?.user.id === c.userId}>
             <i>{c.name[0]}</i>
             <div>
-              <time>
+              <strong>{account?.user.id === c.userId ? "You" : c.name}</strong>
+              <time dateTime={new Date(c.ts).toISOString()}>
                 {new Date(c.ts).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
                 })}
               </time>
-              <strong>{c.name}</strong>
               <div>{c.text}</div>
             </div>
           </div>
         ))}
       </div>
+      {chatError && (
+        <div className="chatError" role="alert">
+          <button onClick={() => composer.current?.focus()}>Edit</button>
+          <strong>Message not sent</strong>
+          <div>{chatError}</div>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (!live || cooldown || !message.trim()) return;
           if (!account) return open(true);
+          setChatError("");
           run("chat", async () => {
-            await api(base + "/chat", { text: message }, account.token);
-            setMessage("");
+            try {
+              await api(base + "/chat", { text: message }, account.token);
+              setMessage("");
+            } catch (err) {
+              if (err instanceof Error && err.message === "Sign in required")
+                throw err;
+              if (err instanceof Error && "retryAfter" in err)
+                setCooldown(Number(err.retryAfter) || 10);
+              else
+                setChatError(
+                  err instanceof Error ? err.message : "Please retry.",
+                );
+            }
           });
         }}
       >
         <input
+          ref={composer}
           aria-label="Chat message"
           placeholder="Type a message…"
           value={message}
           maxLength={200}
+          readOnly={busy === "chat"}
           required
-          onChange={(e) => setMessage(e.target.value)}
+          onChange={(e) => {
+            setChatError("");
+            setMessage(e.target.value);
+          }}
         />
-        <button disabled={!live || !!busy} aria-label="Send message">
+        <button
+          disabled={!live || !!busy || !!cooldown || !message.trim()}
+          aria-label="Send message"
+        >
           <Send />
         </button>
       </form>
+      <small role="status">
+        {cooldown
+          ? "Try again in " + cooldown + "s"
+          : busy === "chat"
+            ? "Checking your message…"
+            : "5 messages per 10 seconds"}
+      </small>
     </section>
   );
   const err = error && (
