@@ -1,0 +1,27 @@
+clock { rtt: 65, offset: 18.5, seq: 436 }
+clock { rtt: 61, offset: 21.5, seq: 437 }
+all open 437
+1 min 50 open 1249 receipts
+2 min 50 open 2449 receipts
+3 min 50 open 3649 receipts
+4 min 50 open 4849 receipts
+5 min 50 open 6049 receipts
+6 min 50 open 7249 receipts
+7 min 50 open 8449 receipts
+8 min 50 open 9649 receipts
+9 min 50 open 10849 receipts
+10 min 50 open 12049 receipts
+clock { rtt: 82, offset: 28, seq: 678 }
+{
+  games: 5,
+  maxGap: 2501,
+  generationMax: 529.5,
+  balls: 241,
+  receipts: 12050,
+  p95: 173.5,
+  max: 449.5,
+  uncertainty: 50.5,
+  pass: true
+}
+clock { rtt: 81, offset: 28.5, seq: 690 }
+10 replayed and continued 678 690 693

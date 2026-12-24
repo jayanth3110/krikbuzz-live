@@ -78,9 +78,9 @@ export async function ask(
     clearTimeout(timer);
   }
   const { results } = await env.DB.prepare(
-    "SELECT body FROM balls WHERE match_id=? AND innings BETWEEN ? AND ? AND seq<=? ORDER BY seq",
+    "SELECT body FROM balls WHERE match_id=? AND seq>coalesce((SELECT final_seq FROM games WHERE match_id='demo' AND game=?),0) AND seq<=? ORDER BY seq",
   )
-    .bind("demo", s.game * 2 - 1, s.innings, s.seq)
+    .bind("demo", s.game - 1, s.seq)
     .all<{ body: string }>();
   const balls = results.map((r) => JSON.parse(r.body) as Ball);
   if (balls.at(-1)?.seq !== s.seq) return { answer: refusal };

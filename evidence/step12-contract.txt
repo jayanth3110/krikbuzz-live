@@ -1,0 +1,8 @@
+Health and matches 431
+Auth, roles, admin delivery 434
+WSS, replay, predictions, duplicate and leaderboard passed
+Moderation 422 and real-time chat passed
+Who is the top scorer? Walker leads this game with 22 runs. 435
+What is the score? IND are 39/3 after 3.4 overs. 435
+Who will win? I can only answer from this game's recorded deliveries. refusal
+Commentary lines in game 43 checks 23

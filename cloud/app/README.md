@@ -46,3 +46,17 @@ Run `CHAT=true sh cloud/app/test.sh` after building. It uses the existing local 
 The local model service also handles commentary. After the ball commits and broadcasts, an independent task reads up to two pending rows. The model selects wording from alternatives built only from each delivery. Only exact ID and text matches are stored. The feed shows Ball data until the AI line arrives. Three failed attempts leave the factual fallback visible. These are gaps in AI coverage.
 
 With the local GGUF model and a completed build, run `COMMENTARY=true sh cloud/app/test.sh`, then `FAULTS=true COMMENTARY=true sh cloud/app/test.sh`. Avoid rebuilding during either run. The fault test substitutes a local server. The cloud adapter needs its own quota measurements before activation.
+
+## Step 12 • public release
+
+The live app uses krikbuzz-live for both Worker and D1. The independent 24-hour experiment uses krikbuzz-probe. Keep their bindings separate. The single demo stream uses seq as its SQLite integer primary key. Current and previous game reads start at the previous final sequence.
+
+Build with `npm --prefix cloud run app:build` from the repository root. In cloud/app set D1_DATABASE_ID for the app database and run `node deployment-config.mjs` to create the ignored remote configuration. Use the project Wrangler binary with `-c wrangler.remote.json` for remote migration and deployment. Keep SESSION_KEY in the Worker secret store. Existing deployments preserve the binding. Never upload the owner file or run seed scripts against production.
+
+Set URL_BASE to the public HTTPS origin. From cloud/app run `node acceptance.mjs` only with authorization. It uses the private owner credentials from the ignored workspace, creates a synthetic fan, posts one message and prediction and manually advances play. Run `node load-public.mjs` separately to avoid manual interventions. Allow about eleven minutes. Timing traces in .tools/receipts12.json contain client index, sequence, delivery timestamp, post-commit timestamp and receipt timestamp in milliseconds.
+
+The public Worker requests one constrained selection per fresh delivery. If the response fails validation or takes more than 1.7 seconds, or the delivery is over five seconds old, it checks a cached local-model selection against that delivery’s two valid alternatives. Both paths use the same line field. Coverage counts do not distinguish live inference from cache hits. Local generation still uses batches.
+
+Run `node --experimental-transform-types audit-public.mjs 500` to verify scores, sequence and commentary through delivery 500. Use this full-history audit only on small acceptance datasets. With MODEL_PATH set to the local GGUF, `node --experimental-transform-types prepare-lines.mjs` regenerates line-cache.ts for the roster. Run from cloud/app. The one-time recovery utility backfill.mjs takes an upper sequence number and generates SQL locally for manual review. Its guarded updates apply only to exhausted rows with no commentary.
+
+For a separate rate-limit and settlement check, run `node limits-public.mjs` with the same deployment authorization. This creates a synthetic fan, sends moderation test inputs and enters one prediction. A chase ending before the target over results in a void and requires a new test.

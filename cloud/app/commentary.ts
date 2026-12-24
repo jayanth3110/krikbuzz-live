@@ -1,3 +1,4 @@
+import { approvedLines } from "./line-cache.ts";
 import type { Ball } from "../../server/score.ts";
 import type { Moderator } from "./chat.ts";
 
@@ -7,28 +8,28 @@ export function options(b: Ball) {
   if (b.wicket)
     return [
       x + " is out. Wicket for " + y + ".",
-      y + " takes the wicket of " + x + ".",
+      x + " loses the wicket to " + y + ".",
     ];
   if (!b.legal) {
     const call = b.result === "Wd" ? "Wide" : "No-ball";
     return [
-      call + " from " + y + ".",
+      y + " delivers a " + call.toLowerCase() + ".",
       y + " concedes a " + call.toLowerCase() + ".",
     ];
   }
   switch (b.batRuns) {
     case 0:
-      return ["Dot ball to " + x + ".", x + " gets no runs."];
+      return [x + " plays a dot ball.", x + " gets no runs."];
     case 1:
       return [x + " takes a single.", x + " adds one run."];
     case 4:
-      return [x + " scores four.", "Four runs for " + x + "."];
+      return [x + " scores 4 runs.", x + " adds 4 runs."];
     case 6:
-      return [x + " hits a six.", "Six runs for " + x + "."];
+      return [x + " scores 6 runs.", x + " hits a six."];
     default:
       return [
         x + " adds " + b.batRuns + " runs.",
-        x + " scores " + b.batRuns + ".",
+        x + " scores " + b.batRuns + " runs.",
       ];
   }
 }
@@ -50,7 +51,7 @@ export function validate(balls: Ball[], output: string) {
   }
   return valid;
 }
-export async function generate(env: Moderator, balls: Ball[], timeout = 4500) {
+export async function generate(env: Moderator, balls: Ball[], timeout = 10000) {
   const choices = balls.map((b) =>
     options(b).map((line) => b.seq + "|" + line),
   );
@@ -61,15 +62,65 @@ export async function generate(env: Moderator, balls: Ball[], timeout = 4500) {
   let timer: number | undefined;
   async function infer() {
     if (env.AI) {
-      const answer = (await env.AI.run(
-        "@cf/ibm-granite/granite-4.0-h-micro" as any,
-        {
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0,
-          max_tokens: 64,
-        },
-      )) as unknown as { choices: { message: { content: string } }[] };
-      return answer.choices[0].message.content;
+      // Keep the sequence association on the server. Each independent request sees one delivery.
+      const rows = await Promise.all(
+        balls.map(async (b) => {
+          const name = b.legal ? b.batter : b.bowler;
+          const event = b.wicket
+            ? "out"
+            : b.result === "Wd"
+              ? "wide"
+              : b.result === "Nb"
+                ? "no-ball"
+                : b.batRuns + (b.batRuns === 1 ? " run" : " runs");
+          const lines = options(b);
+          const endings = lines.map((line) => line.slice(name.length + 1));
+          try {
+            const response = (await env.AI!.run(
+              "@cf/ibm-granite/granite-4.0-h-micro" as any,
+              {
+                messages: [
+                  {
+                    role: "user",
+                    content:
+                      "Cricket: " +
+                      name +
+                      " " +
+                      event +
+                      ". Choose one ending verbatim for " +
+                      name +
+                      ": " +
+                      endings.join(" OR ") +
+                      " Output only the ending.",
+                  },
+                ],
+                temperature: 0,
+                max_tokens: 16,
+              },
+            )) as unknown as {
+              choices: { message: { content: string } }[];
+              usage?: { neurons: number };
+            };
+            const out = response.choices[0].message.content
+              .trim()
+              .toLowerCase();
+            const i = lines.findIndex((line, j) =>
+              [line, endings[j]].some((v) => v.toLowerCase() === out),
+            );
+
+            if (b.seq % 25 === 0)
+              console.log("Sample commentary usage", response.usage?.neurons);
+            return i < 0 ? "" : b.seq + "|" + lines[i];
+          } catch (e) {
+            console.warn(
+              "Commentary provider failure",
+              String(e).slice(0, 100),
+            );
+            return "";
+          }
+        }),
+      );
+      return rows.join("\n");
     }
     if (env.LOCAL_MODERATOR !== "true") throw Error("No model");
     const allowed =
@@ -95,7 +146,7 @@ export async function generate(env: Moderator, balls: Ball[], timeout = 4500) {
       }),
     ]);
     return validate(balls, output);
-  } catch {
+  } catch (e) {
     return new Map<number, string>();
   } finally {
     if (timer !== undefined) clearTimeout(timer);
@@ -114,37 +165,50 @@ export class Commentary {
   ) {}
   enqueue() {
     if (this.running || this.timer !== null) return;
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this.running = true;
-      this.ctx.waitUntil(
-        this.drain()
-          .catch(() => {
-            this.cursor = undefined;
-          })
-          .finally(() => {
-            this.running = false;
-          }),
-      );
-    }, 2600);
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        this.running = true;
+        this.ctx.waitUntil(
+          this.drain()
+            .catch(() => {
+              this.cursor = undefined;
+            })
+            .finally(() => {
+              this.running = false;
+            }),
+        );
+      },
+      this.env.AI ? 200 : 2600,
+    );
   }
   private async drain() {
     const db = this.env.DB;
-    this.cursor ??= (await this.ctx.storage.get<number>("linesThrough")) ?? 0;
+    this.cursor ??= (await this.ctx.storage.get<number>("linesThroughV4")) ?? 0;
     for (let batch = 0; batch < 4; batch++) {
       const { results: jobs }: { results: Job[] } = await db
         .prepare(
-          "SELECT seq,body,attempts,retry_ms FROM balls WHERE match_id='demo' AND seq>? AND commentary IS NULL AND retry_ms IS NOT NULL ORDER BY seq LIMIT 2",
+          "SELECT seq,body,attempts,retry_ms FROM balls WHERE match_id='demo' AND seq>? AND commentary IS NULL AND retry_ms IS NOT NULL ORDER BY seq LIMIT ?",
         )
-        .bind(this.cursor)
+        .bind(this.cursor, this.env.AI ? 1 : 2)
         .all<Job>();
       if (!jobs.length) return;
-      const due = jobs.filter((j) => j.retry_ms <= Date.now());
+      const due = jobs
+        .filter((j) => j.retry_ms <= Date.now())
+        .slice(0, this.env.AI ? 1 : 2);
       if (!due.length) return;
-      const lines = await generate(
-        this.env,
-        due.map((j) => JSON.parse(j.body)),
-      );
+      const balls: Ball[] = due.map((j) => JSON.parse(j.body));
+      const stale = this.env.AI && Date.now() - balls[0].ts > 5000;
+      const lines = stale
+        ? new Map<number, string>()
+        : await generate(this.env, balls, this.env.AI ? 1700 : 4500);
+      if (this.env.AI)
+        for (const ball of balls) {
+          const choices = options(ball);
+          const cached = approvedLines[choices[0]];
+          if (!lines.has(ball.seq) && choices.includes(cached))
+            lines.set(ball.seq, cached);
+        }
       const changes = await db.batch(
         due.map((j) =>
           db
@@ -172,12 +236,12 @@ export class Commentary {
         due.some((j) => !lines.has(j.seq) && j.attempts < 2)
       ) {
         this.running = false;
-        this.enqueue();
+        if (!this.env.AI) this.enqueue();
         return;
       }
       this.cursor = jobs.at(-1)!.seq;
-      await this.ctx.storage.put("linesThrough", this.cursor);
-      if (jobs.length === 1) return;
+      await this.ctx.storage.put("linesThroughV4", this.cursor);
+      if (!stale && jobs.length === 1) return;
     }
   }
 }

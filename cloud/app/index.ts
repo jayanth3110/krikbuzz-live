@@ -202,7 +202,10 @@ export class MatchRoom extends DurableObject<Env> {
     const results = await this.env.DB.batch(writes);
     this.score = b.score;
     this.due = b.ts + interval;
-    this.hub.publish({ seq: b.seq, body: JSON.stringify(b) });
+    this.hub.publish({
+      seq: b.seq,
+      body: JSON.stringify({ ...b, committedAt: Date.now() }),
+    });
     if (this.env.AI || this.env.LOCAL_MODERATOR === "true")
       this.commentary.enqueue();
     if (this.env.FIXTURE !== "true") await this.schedule();
@@ -305,6 +308,15 @@ export class MatchRoom extends DurableObject<Env> {
     );
   }
   private async history(since: number, game = 0, through = this.score.seq) {
+    if (game > 1)
+      since = Math.max(
+        since,
+        (await this.env.DB.prepare(
+          "SELECT final_seq FROM games WHERE match_id='demo' AND game=?",
+        )
+          .bind(game - 1)
+          .first<number>("final_seq")) ?? 0,
+      );
     const { results } = await this.env.DB.prepare(
       "SELECT body,commentary FROM balls WHERE match_id='demo' AND seq>? AND seq<=? AND innings BETWEEN ? AND ? ORDER BY seq",
     )
@@ -332,6 +344,7 @@ export class MatchRoom extends DurableObject<Env> {
           ...s,
           ...metrics(s),
           lastSeq: s.seq,
+          serverTime: Date.now(),
           prediction: windowFor(s),
         },
       ]);
@@ -360,9 +373,9 @@ export class MatchRoom extends DurableObject<Env> {
         db.prepare(rankingSQL),
         db
           .prepare(
-            "SELECT seq,commentary AS line FROM balls WHERE match_id='demo' AND innings>=? AND commentary IS NOT NULL AND seq<=? ORDER BY seq",
+            "SELECT seq,commentary AS line FROM balls WHERE match_id='demo' AND seq>coalesce((SELECT final_seq FROM games WHERE match_id='demo' AND game=?),0) AND commentary IS NOT NULL AND seq<=? ORDER BY seq",
           )
-          .bind(s.game * 2 - 1, s.seq),
+          .bind(s.game - 1, s.seq),
       ]);
       return Response.json(
         {
