@@ -1,15 +1,15 @@
 # Step 02 • local foundation
 
-Use Node 24, npm, a POSIX shell, curl and Chrome. From the repository root install the locked dependencies with `npm ci` and `npm --prefix cloud ci`. Automated tests generate a temporary signing key. No Cloudflare login or AI binding is needed.
+Use Node 24, npm, a POSIX shell, curl and Chrome. From the repository root install the locked dependencies with `npm ci --ignore-scripts` and `npm --prefix cloud ci`. Automated tests generate a temporary signing key. No Cloudflare login or AI binding is needed.
 
 - Run `npm --prefix cloud run app:test` with port 8897 free. It builds the React client, checks Worker types, migrates a fresh local D1 database, seeds 50 synthetic balls, checks the browser and restarts Wrangler against that same database. Test state and logs stay under the ignored cloud/app/.wrangler directory.
 - For a persistent preview run `npm --prefix cloud run app:build`, then `npm --prefix cloud run app:seed` once on an empty local database. Start `npm --prefix cloud run app:dev` and open [localhost](http://127.0.0.1:8897). Stop with Ctrl+C. For later schema changes run `../node_modules/.bin/wrangler d1 migrations apply krikbuzz-live --local` from cloud/app without reseeding.
 - The Worker serves dist, the health route, match list, snapshot, history and socket on one origin. MATCH identifies one MatchRoom per demo. DB holds D1 records. Rebuilding from the final ball restores the cursor and score. Tests set FIXTURE=true to freeze the score during authentication and browser checks. The default app clock runs after the first match request.
-- The database ID is a local placeholder. Keep this configuration separate from cloud/wrangler.json and its running feasibility probe. No remote migration or app deployment is part of this local test. Run `npm --prefix cloud run probe:check` only to read the public probe and replay one ball.
+- The database ID is a local placeholder. Keep this configuration separate from cloud/wrangler.json and its separate feasibility probe. No remote migration or app deployment is part of this local test. Run `npm --prefix cloud run probe:check` only to read the public probe and replay one ball.
 
 ## Step 03 • identity
 
-For local sign-in create cloud/app/.dev.vars with SESSION_KEY set to 32 random bytes encoded as hex. This file is ignored. The existing workspace already has one. For deployment use a separate Worker secret. Missing configuration disables signup and login. Never use a VITE_ variable for this key.
+For local sign-in create cloud/app/.dev.vars with SESSION_KEY set to 32 random bytes encoded as hex. This file is ignored. For deployment use a separate Worker secret. Missing configuration disables signup and login. Never use a VITE_ variable for this key.
 
 The AUTH Durable Object handles Argon2id. D1 stores the salt and digest in PHC format. The client keeps the signed one-hour bearer token in memory and clears it on logout or expiry. Logout clears this browser session. A token remains valid until expiry, and the server rechecks the current role on every protected request.
 
@@ -45,7 +45,7 @@ Run `CHAT=true sh cloud/app/test.sh` after building. It uses the existing local 
 
 The local model service also handles commentary. After the ball commits and broadcasts, an independent task reads up to two pending rows. The model selects wording from alternatives built only from each delivery. Only exact ID and text matches are stored. The feed shows Ball data until the AI line arrives. Three failed attempts leave the factual fallback visible. These are gaps in AI coverage.
 
-With the local GGUF model and a completed build, run `COMMENTARY=true sh cloud/app/test.sh`, then `FAULTS=true COMMENTARY=true sh cloud/app/test.sh`. Avoid rebuilding during either run. The fault test substitutes a local server. The cloud adapter needs its own quota measurements before activation.
+With the local GGUF model and a completed build, run `COMMENTARY=true sh cloud/app/test.sh`, then `FAULTS=true COMMENTARY=true sh cloud/app/test.sh`. Avoid rebuilding during either run. The fault test substitutes a local server. See Step 12 below for the deployed commentary path.
 
 ## Step 12 • public release
 
