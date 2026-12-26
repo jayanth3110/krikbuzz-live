@@ -82,4 +82,4 @@ Open [localhost:8897](http://127.0.0.1:8897). For later starts run just the last
 
 See the [Worker runbook](cloud/app/README.md) for deployment, roles and authorized live testing. The [earlier Fastify prototype](server/README.md) and [feasibility probe](cloud/README.md) are separate from the deployed Worker. Keep keys, owner credentials, local databases and model weights outside Git.
 
-The demo runs on Cloudflare Free. Daily compute, storage and inference limits can interrupt service. The simulator supplies all match data. No external cricket feed is required.
+The [37-day capacity test](evidence/storage-capacity.md) covers lossless delivery storage and replay compatibility. The demo runs on Cloudflare Free. Daily compute, storage and inference limits can interrupt service. The simulator supplies all match data. No external cricket feed is required.

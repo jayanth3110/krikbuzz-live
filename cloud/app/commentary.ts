@@ -1,3 +1,4 @@
+import { readBall } from "./ball-storage.ts";
 import { approvedLines } from "./line-cache.ts";
 import type { Ball } from "../../server/score.ts";
 import type { Moderator } from "./chat.ts";
@@ -197,7 +198,7 @@ export class Commentary {
         .filter((j) => j.retry_ms <= Date.now())
         .slice(0, this.env.AI ? 1 : 2);
       if (!due.length) return;
-      const balls: Ball[] = due.map((j) => JSON.parse(j.body));
+      const balls: Ball[] = due.map((j) => readBall(j.body));
       const stale = this.env.AI && Date.now() - balls[0].ts > 5000;
       const lines = stale
         ? new Map<number, string>()

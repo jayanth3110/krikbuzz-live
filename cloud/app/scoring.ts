@@ -1,3 +1,4 @@
+import { storeBall } from "./ball-storage.ts";
 import { interval } from "./clock.ts";
 import { bucket, teams, type Ball, type State } from "../../server/score.ts";
 
@@ -8,7 +9,12 @@ export const rankingSQL = `SELECT u.id,u.name,sum(p.points) AS points
  GROUP BY u.id ORDER BY points DESC,
  coalesce(max(CASE WHEN p.points>0 THEN p.settled_seq END),min(p.settled_seq)),u.id`;
 // The D1 batch commits the snapshot, pending commentary and any settlement together.
-export function deliveryWrites(db: D1Database, previous: State, b: Ball) {
+export function deliveryWrites(
+  db: D1Database,
+  previous: State,
+  b: Ball,
+  legacyWrites = false,
+) {
   const writes: D1PreparedStatement[] = [];
   const s = b.score;
   if (!previous.seq || previous.ended) {
@@ -31,7 +37,14 @@ export function deliveryWrites(db: D1Database, previous: State, b: Ball) {
       .prepare(
         "INSERT INTO balls(match_id,seq,innings,over_no,body,due_ms,retry_ms) VALUES ('demo',?,?,?,?,?,?)",
       )
-      .bind(b.seq, b.innings, b.over, JSON.stringify(b), b.ts + interval, b.ts),
+      .bind(
+        b.seq,
+        b.innings,
+        b.over,
+        legacyWrites ? JSON.stringify(b) : storeBall(b),
+        b.ts + interval,
+        b.ts,
+      ),
   );
   let settlementIndex = -1;
   if (b.legal && s.legal % 6 === 0) {

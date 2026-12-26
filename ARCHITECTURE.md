@@ -30,7 +30,7 @@ The hub and commentary job run inside the match room. The diagram separates thei
 
 1. On startup the room reads the last committed score and deadline. A timer targets 2,500 ms per delivery. A recovery alarm follows 200 ms later. Under a concurrency lock, [eligible](cloud/app/clock.ts) checks the sequence, deadline and current time before scoring.
 2. [deliver](server/score.ts) generates an outcome. Every delivery increments the sequence. Wides and no-balls add extras without advancing the legal count. The [D1 batch](cloud/app/scoring.ts) records the ball, snapshot, commentary work and any settlement together. Only a successful commit advances the room and triggers publication.
-3. The [client](src/main.tsx) loads a snapshot or its saved score, then connects with the last applied sequence. The [hub](cloud/app/hub.ts) registers the socket before capturing the latest committed sequence. It reads history in pages of 128, queues newer deliveries, drains them in order, then sends `ready`. A client at 100 reconnecting at 105 receives 101–105 before a concurrent 106.
+3. The [client](src/main.tsx) loads a snapshot or its saved score, then connects with the last applied sequence. The [hub](cloud/app/hub.ts) registers the socket before capturing the latest committed sequence. It reads history in pages of 128 (2,048 for more than 4,096 missed deliveries), queues newer deliveries, drains them in order, then sends `ready`. A client at 100 reconnecting at 105 receives 101–105 before a concurrent 106.
 4. The browser ignores duplicates and reconnects on gaps. A full 64-delivery pending queue or an outbound buffer over 256 KiB causes the server to disconnect the slow socket. The browser refreshes chat, ranks and available commentary after replay. Offline mode shows a saved public score with its timestamp.
 
 ## Data model
@@ -47,6 +47,8 @@ The [ordered SQL migrations](cloud/app/migrations) define the final schema. Each
 | `predictions` | Match ID + innings + over + user ID | Bucket, accepted time, result, actual runs, points and settlement sequence |
 | `chat` | Message ID, references match and user | Approved text and creation time |
 | `chat_attempts` | User ID and submission time, indexed per user | Rolling limit including rejected attempts |
+
+[Ball storage](cloud/app/ball-storage.ts) accepts both the original delivery JSON and compact v1 records. The writer keeps timestamps, names, outcomes and score state, and omits repeated labels and derivable values. It verifies that the reconstructed JSON exactly matches the original before using the compact form. Otherwise it stores the original. Historical reads, restarts, commentary and Ask share the same decoder. D1 still commits each delivery and prediction settlement together. See the [capacity check](evidence/storage-capacity.md).
 
 Predictions can target an upcoming innings before its row exists. The match room serializes picks with deliveries and checks the open window. The first delivery locks the over, even a wide. Six legal deliveries settle open picks using the total including extras. The exact bucket earns 10 points, its neighbour earns 3, the other earns 0. Open picks remaining when an innings ends are void. Rankings sum settled points across games.
 

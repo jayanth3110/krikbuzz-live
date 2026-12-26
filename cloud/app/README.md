@@ -29,7 +29,7 @@ From the root run `npm test` for scoring invariants and `npm --prefix cloud run 
 
 The browser caches the score and sequence together. It reconnects with the last applied sequence, ignores duplicates and stops at a gap. A 15-second ping checks the socket. After 30 seconds of silence the client retries with jitter and exponential backoff from 0.5 to 8 seconds.
 
-Each socket joins the hub before its replay ceiling is captured. History is read in pages of 128. During replay, up to 64 overlapping broadcasts are buffered. The hub drains them and marks the socket live in one synchronous operation. A send queue above 256 KiB or a gap triggers reconnect. A surviving socket carries its last sent sequence in a Durable Object attachment. On restoration, the hub uses that cursor to replay committed rows. A fresh connection always uses the client's own cursor.
+Each socket joins the hub before its replay ceiling is captured. History is read in pages of 128, increasing to 2,048 when more than 4,096 deliveries are missing. During replay, up to 64 overlapping broadcasts are buffered. The hub drains them and marks the socket live in one synchronous operation. A send queue above 256 KiB or a gap triggers reconnect. A surviving socket carries its last sent sequence in a Durable Object attachment. On restoration, the hub uses that cursor to replay committed rows. A fresh connection always uses the client's own cursor.
 
 After ready, the client reads /api/matches/demo/updates separately for stored messages, rankings and commentary. Those features still need their live producers in later steps.
 
@@ -60,3 +60,11 @@ The public Worker requests one constrained selection per fresh delivery. If the 
 Run `node --experimental-transform-types audit-public.mjs 500` to verify scores, sequence and commentary through delivery 500. Use this full-history audit only on small acceptance datasets. With MODEL_PATH set to the local GGUF, `node --experimental-transform-types prepare-lines.mjs` regenerates line-cache.ts for the roster. Run from cloud/app. The one-time recovery utility backfill.mjs takes an upper sequence number and generates SQL locally for manual review. Its guarded updates apply only to exhausted rows with no commentary.
 
 For a separate rate-limit and settlement check, run `node limits-public.mjs` with the same deployment authorization. This creates a synthetic fan, sends moderation test inputs and enters one prediction. A chase ending before the target over results in a void and requires a new test.
+
+## Storage and rollback
+
+Run `node --experimental-transform-types cloud/app/storage-check.mjs --full` from the root with Node 24. It uses an in-memory SQLite database and the real migrations. The full run simulates 37 days of new deliveries. It makes no cloud calls. See [measurements and assumptions](../../evidence/storage-capacity.md).
+
+Compact v1 writes are the default. The deployed D1 tables and URL are unchanged. There is no migration, deletion or expiration policy. Keep both read formats in every future release. To temporarily resume full writes, deploy this compatible code with `--var LEGACY_WRITES:true`. Re-enable compact writes with `--var LEGACY_WRITES:false` after verification. A legacy-only build cannot recover a compact last row. The flag is for short emergencies because full records consume more storage.
+
+Check with `../node_modules/.bin/wrangler d1 info krikbuzz-live -c wrangler.remote.json --json` from cloud/app. Watch database_size, rows_read_24h and rows_written_24h. Check the latest two sequence numbers a few seconds apart and request replay from an earlier sequence. Before further changes save a D1 Time Travel bookmark and keep a protected backup. Roll code back to a dual-format reader first. Restoring older data over live D1 can discard newer deliveries.

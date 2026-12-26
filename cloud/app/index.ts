@@ -1,3 +1,4 @@
+import { readBall } from "./ball-storage.ts";
 import { DurableObject } from "cloudflare:workers";
 import { Hono } from "hono";
 import { identity, currentUser, Identity } from "./auth.ts";
@@ -8,7 +9,6 @@ import {
   buckets,
   fresh,
   windowFor,
-  type Ball,
 } from "../../server/score.ts";
 import { ask } from "./ask.ts";
 import { Commentary } from "./commentary.ts";
@@ -19,6 +19,7 @@ import { approved, messageText, reserve, type Moderator } from "./chat.ts";
 import { bodyLimit } from "hono/body-limit";
 type Env = Moderator & {
   FIXTURE?: string;
+  LEGACY_WRITES?: string;
   SESSION_KEY: string;
   AUTH: DurableObjectNamespace<Identity>;
   DB: D1Database;
@@ -147,7 +148,7 @@ export class MatchRoom extends DurableObject<Env> {
         "SELECT body,due_ms FROM balls WHERE match_id='demo' ORDER BY seq DESC LIMIT 1",
       ).first<{ body: string; due_ms: number }>();
       if (last) {
-        this.score = (JSON.parse(last.body) as Ball).score;
+        this.score = readBall(last.body).score;
         this.due = last.due_ms;
         if (this.score.overRuns === undefined) {
           // Upgrade snapshots from before the current-over accumulator.
@@ -198,6 +199,7 @@ export class MatchRoom extends DurableObject<Env> {
       this.env.DB,
       this.score,
       b,
+      this.env.LEGACY_WRITES === "true",
     );
     const results = await this.env.DB.batch(writes);
     this.score = b.score;
@@ -264,8 +266,15 @@ export class MatchRoom extends DurableObject<Env> {
     });
   }
   private async *frames(since: number, through: number) {
+    // 1.4M deliveries fit in 684 D1 reads at 2,048 per page. Keep short
+    // reconnects small and avoid a separate query for each ball.
+    const pageSize = through - since > 4096 ? 2048 : 128;
     while (since < through) {
-      const page = await this.history(since, 0, Math.min(through, since + 128));
+      const page = await this.history(
+        since,
+        0,
+        Math.min(through, since + pageSize),
+      );
       if (!page.length) throw Error("Missing committed history");
       for (const b of page) {
         if (b.seq !== since + 1) throw Error("Noncontiguous history");
@@ -328,7 +337,7 @@ export class MatchRoom extends DurableObject<Env> {
       )
       .all<{ body: string; commentary: string | null }>();
     return results.map((row) => {
-      const ball = JSON.parse(row.body) as Ball;
+      const ball = readBall(row.body);
       ball.line = row.commentary ?? "";
       return ball;
     });

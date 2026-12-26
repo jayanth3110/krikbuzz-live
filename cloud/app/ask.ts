@@ -1,10 +1,11 @@
+import { readBall } from "./ball-storage.ts";
 import type { Moderator } from "./chat.ts";
 import {
   parseQuestion,
   renderAnswer,
   refusal,
 } from "../../server/questions.ts";
-import { metrics, type Ball } from "../../server/score.ts";
+import { metrics } from "../../server/score.ts";
 
 const meanings: Record<string, string> = {
   top: "highest scoring batter",
@@ -60,7 +61,7 @@ export async function ask(
     .bind("demo")
     .first<string>("body");
   if (!latest) return { answer: "No deliveries yet." };
-  const s = (JSON.parse(latest) as Ball).score;
+  const s = readBall(latest).score;
   const label = query.intent + "_" + query.scope;
   let matchedBy = "model";
   let timer: number | null = null;
@@ -82,7 +83,7 @@ export async function ask(
   )
     .bind("demo", s.game - 1, s.seq)
     .all<{ body: string }>();
-  const balls = results.map((r) => JSON.parse(r.body) as Ball);
+  const balls = results.map((r) => readBall(r.body));
   if (balls.at(-1)?.seq !== s.seq) return { answer: refusal };
   return {
     matchedBy,
